@@ -40,6 +40,9 @@ Ohne Anmeldung erreichbar sind nur `/` (die öffentliche Startseite mit den fest
 | `LICHTUNG_APNS_TOPIC` | Bundle-ID der iOS-App | `dev.rubeen.lichtung` |
 | `TZ` | Zeitzone für die Backup-Stunde und für floating/ganztägige Termine bei Server-Abfragen | Image: `Europe/Berlin` |
 | `RUST_LOG` | Log-Filter (tracing) | `info,tower_http=info` |
+| `LICHTUNG_LOG_FORMAT` | `text` oder `json` (eine JSON-Zeile pro Eintrag, mit `trace_id`, siehe [Tracing und Logs](#tracing-und-logs)) | `text` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP-Empfänger (HTTP/protobuf), z. B. `http://otel-gateway:4318`; `/v1/traces` hängt der Server an. **Ohne: keine Traces** | – |
+| `OTEL_SERVICE_NAME` | Dienstname der Traces | `lichtung` |
 
 `LICHTUNG_SECRET_KEY` gehört zusätzlich in den Passwortmanager: Ohne ihn sind gespeicherte Zugangsdaten nicht mehr lesbar, auch nicht aus Backups. Nicht nachträglich ändern (siehe [Schlüssel für die Zugangsdaten](#schlüssel-für-die-zugangsdaten)).
 
@@ -177,6 +180,27 @@ Einrichten (einmalig):
 4. **Prüfen:** Die App einmal öffnen (sie meldet ihren Token an), schließen, dann z. B. über Claude einen Termin mit Erinnerung in ein paar Minuten anlegen. Die Erinnerung kommt, ohne dass die App offen war. Log bei Problemen: `APNs rejected the provider token` (Key-ID, Team-ID oder Schlüssel falsch), `APNs rejected the device token` (App neu installiert; meldet sich beim nächsten Öffnen neu an), `silent push failed` (APNs nicht erreichbar oder gedrosselt, nächste Änderung versucht es wieder).
 
 Der Server spricht HTTP/2 mit `api.push.apple.com` (Builds aus TestFlight) bzw. `api.sandbox.push.apple.com` (Builds aus Xcode); ausgehend muss Port 443 dorthin offen sein. Stille Nachrichten drosselt iOS nach eigenem Ermessen (Akku, Stromsparmodus, App vom Nutzer beendet); sie sind eine Verbesserung, keine Garantie. Die Mac-App bekommt keine Push-Nachrichten, sie läuft meist offen mit Live-Abgleich.
+
+## Tracing und Logs
+
+OpenTelemetry-Traces (LIC-77) schickt der Server nur, wenn `OTEL_EXPORTER_OTLP_ENDPOINT` (oder `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) gesetzt ist: OTLP über HTTP/protobuf, gesammelt und gebündelt verschickt, beim Herunterfahren noch geleert (höchstens 5 s). Ohne die Variable sendet er nichts und verhält sich wie vorher; `OTEL_SDK_DISABLED=true` schaltet den Export trotz Endpunkt ab. Sampler: ParentBased(AlwaysOn), d. h. jede Anfrage und jeder Lauf wird aufgezeichnet, ein mitgeschickter `traceparent` (Traefik) entscheidet mit. Die übrigen `OTEL_EXPORTER_OTLP_*`-Variablen (Header, Timeout, Kompression) wirken wie im OpenTelemetry-SDK üblich.
+
+Was gesendet wird:
+
+| Span | Art | Attribute |
+|---|---|---|
+| `METHOD route`, z. B. `GET /api/accounts/{id}`, für jede Anfrage außer `/healthz` | server, Elternteil aus `traceparent` | `http.request.method`, `http.route` (Vorlage, nie der echte Pfad oder Query), `http.response.status_code` |
+| `sqlite read`, `sqlite write`, `sqlite transaction`, `sqlite … lookup`, `sqlite backup` (nur innerhalb eines anderen Spans) | client | `db.system.name`, `db.operation.name` |
+| `sync fastmail`, `sync icloud`, `sync caldav`, `sync ics` (später `sync microsoft`): ein Abgleich eines Kontos | Wurzel-Span bei Läufen im Hintergrund, sonst unter der Anfrage | `lichtung.provider`, `lichtung.account.id`, `lichtung.sync.trigger` (`schedule`/`request`), `lichtung.sync.added/updated/deleted` |
+| `sync calendar` je Kalender | intern | `lichtung.calendar.id`, `lichtung.sync.full` |
+| `PROPFIND`, `REPORT`, `GET`, `PUT`, `DELETE` …: jede Anfrage an CalDAV, ICS-Feeds, Pocket-ID und APNs | client | `http.request.method`, `server.address` (nur der Host), `lichtung.provider` (`fastmail`, `icloud`, `caldav`, `ics`, `oidc`, `apns`), `http.response.status_code` |
+| `blocker reconciliation`, `openings cleanup`, `backup`, `silent push round` | Wurzel-Span je Lauf | – |
+
+So lässt sich in Tempo z. B. mit `{ span.lichtung.provider = "icloud" && kind = client }` sehen, welcher Anbieter langsam ist oder Fehler liefert.
+
+- **Fehler:** Span-Status `error` und ein Ereignis `exception` mit einem festen Code (`exception.type`, z. B. `provider_unavailable`, `rate_limited`, `unauthorized`, `internal`), bei HTTP-Antworten ab 500 auch `error.type` mit dem Status. Ausgehende Aufrufe mit 4xx/5xx oder Netzfehler stehen ebenfalls auf `error`. Die Fehlermeldung selbst steht nur im Log.
+- **Datenschutz:** In Spans stehen nur die Attribute oben. Logzeilen werden nicht in Spans kopiert; Termininhalte, E-Mail-Adressen, Pfade (bei Fastmail steht die Adresse im CalDAV-Pfad), Feed-URLs, Tokens, Zugangsdaten und Bodies kommen nie in einen Trace. `traceparent` geht an CalDAV-Server, ICS-Feeds und Pocket-ID, nicht an APNs.
+- **Logs:** Mit `LICHTUNG_LOG_FORMAT=json` ist jede Zeile ein JSON-Objekt (`timestamp`, `level`, `target`, `message`, die Felder, `span`) und trägt innerhalb eines Spans `"trace_id":"<32 hex>"` und `"span_id"`, solange Traces gesendet werden. Grafana verlinkt darüber vom Log in Loki zum Trace in Tempo. Standard bleibt Text, weil er lokal und in `docker logs` besser lesbar ist; in Produktion `json` setzen.
 
 ## Aufbewahrung
 

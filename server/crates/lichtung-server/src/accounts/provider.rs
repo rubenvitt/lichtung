@@ -116,6 +116,10 @@ pub fn client(
     Client::builder(base_url)
         .credentials(Credentials::basic(username, password.expose()))
         .timeout(PROVIDER_TIMEOUT)
+        .provider(kind.as_str())
+        .header_hook(std::sync::Arc::new(|headers| {
+            crate::telemetry::inject_context(&tracing::Span::current(), headers)
+        }))
         .build()
         .map_err(|error| ProviderError { kind, error })
 }

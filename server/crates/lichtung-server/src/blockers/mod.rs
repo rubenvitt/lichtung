@@ -52,6 +52,7 @@ use crate::events::EventContext;
 use crate::writes::ServerWrite;
 use build::{build_blocker, BlockerSpec};
 use store::{BlockerRow, RuleRow, SourceRow};
+use tracing::Instrument as _;
 
 /// Title of a blocker unless the rule names another.
 pub const DEFAULT_TITLE: &str = "Blockiert";
@@ -586,7 +587,13 @@ pub async fn run_reconciler(app: App) {
     let shutdown = app.shutdown_token();
     let mut changes = app.subscribe_changes();
     loop {
-        if let Err(e) = app.reconcile_blockers(Utc::now()).await {
+        let span = crate::background_span!("blocker reconciliation");
+        let result = app
+            .reconcile_blockers(Utc::now())
+            .instrument(span.clone())
+            .await;
+        if let Err(e) = result {
+            crate::telemetry::record_error(&span, e.code());
             tracing::error!(error = %e, "blocker reconciliation failed");
         }
         tokio::select! {

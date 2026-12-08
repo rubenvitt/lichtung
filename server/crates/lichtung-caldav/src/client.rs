@@ -2,11 +2,12 @@
 //! handling and the mapping of HTTP statuses onto [`Error`].
 
 use std::fmt;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use reqwest::header::{HeaderMap, HeaderValue, CONTENT_TYPE, LOCATION, RETRY_AFTER};
 use reqwest::Method;
+use tracing::Instrument as _;
 use url::Url;
 
 use crate::error::{summarize_body, Error, Result};
@@ -20,6 +21,10 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// `User-Agent` sent with every request.
 pub const USER_AGENT: &str = concat!("lichtung/", env!("CARGO_PKG_VERSION"));
+
+/// Adds headers to every outgoing request, called inside the request's
+/// span (e.g. to propagate the trace context with `traceparent`).
+pub type HeaderHook = Arc<dyn Fn(&mut HeaderMap) + Send + Sync>;
 
 /// Basic-auth credentials (e.g. a Fastmail or iCloud app password).
 #[derive(Clone)]
@@ -53,7 +58,6 @@ impl fmt::Debug for Credentials {
 }
 
 /// Builder for [`Client`].
-#[derive(Debug)]
 pub struct ClientBuilder {
     base_url: String,
     credentials: Option<Credentials>,
@@ -61,9 +65,34 @@ pub struct ClientBuilder {
     timeout: Duration,
     connect_timeout: Duration,
     trusted_origins: Vec<String>,
+    provider: Option<&'static str>,
+    header_hook: Option<HeaderHook>,
+}
+
+impl fmt::Debug for ClientBuilder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ClientBuilder")
+            .field("base_url", &self.base_url)
+            .field("credentials", &self.credentials)
+            .field("provider", &self.provider)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ClientBuilder {
+    /// Name of the provider (`fastmail`, `icloud`, …), recorded as
+    /// `lichtung.provider` on the span of every request.
+    pub fn provider(mut self, provider: &'static str) -> Self {
+        self.provider = Some(provider);
+        self
+    }
+
+    /// Calls `hook` for every request, inside the request's span.
+    pub fn header_hook(mut self, hook: HeaderHook) -> Self {
+        self.header_hook = Some(hook);
+        self
+    }
+
     /// Basic-auth credentials. Without them requests are sent anonymously.
     pub fn credentials(mut self, credentials: Credentials) -> Self {
         self.credentials = Some(credentials);
@@ -125,6 +154,8 @@ impl ClientBuilder {
             credentials: self.credentials,
             http,
             trusted_origins: Mutex::new(trusted),
+            provider: self.provider,
+            header_hook: self.header_hook,
         })
     }
 }
@@ -145,6 +176,8 @@ pub struct Client {
     credentials: Option<Credentials>,
     http: reqwest::Client,
     trusted_origins: Mutex<Vec<String>>,
+    provider: Option<&'static str>,
+    header_hook: Option<HeaderHook>,
 }
 
 impl fmt::Debug for Client {
@@ -198,6 +231,8 @@ impl Client {
             timeout: DEFAULT_TIMEOUT,
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
             trusted_origins: Vec::new(),
+            provider: None,
+            header_hook: None,
         }
     }
 
@@ -261,6 +296,7 @@ impl Client {
     }
 
     /// Sends a request, follows redirects and maps error statuses.
+    /// Every request gets a `client` span (see [`record_failure`]).
     pub(crate) async fn send(
         &self,
         method: Method,
@@ -273,9 +309,27 @@ impl Client {
         let mut url = url;
         let mut body = body;
         for _ in 0..=MAX_REDIRECTS {
+            // One span per request (each redirect hop is its own): method,
+            // host and status only; the path may hold an e-mail address.
+            let span = tracing::info_span!(
+                "caldav request",
+                otel.name = %method,
+                otel.kind = "client",
+                http.request.method = %method,
+                server.address = url.host_str().unwrap_or_default(),
+                lichtung.provider = self.provider,
+                http.response.status_code = tracing::field::Empty,
+                otel.status_code = tracing::field::Empty,
+                error.type = tracing::field::Empty,
+            );
             let mut req = self.http.request(method.clone(), url.clone());
             for (name, value) in headers {
                 req = req.header(*name, value.as_str());
+            }
+            if let Some(hook) = &self.header_hook {
+                let mut extra = HeaderMap::new();
+                span.in_scope(|| hook(&mut extra));
+                req = req.headers(extra);
             }
             if let Some((content_type, content)) = &body {
                 req = req
@@ -287,8 +341,16 @@ impl Client {
                     req = req.basic_auth(&c.username, Some(&c.password));
                 }
             }
-            let resp = req.send().await.map_err(Error::from_reqwest)?;
+            let resp = match req.send().instrument(span.clone()).await {
+                Ok(r) => r,
+                Err(e) => {
+                    let error = Error::from_reqwest(e);
+                    record_failure(&span, &error);
+                    return Err(error);
+                }
+            };
             let status = resp.status().as_u16();
+            span.record("http.response.status_code", status);
             if matches!(status, 301 | 302 | 303 | 307 | 308) {
                 let location = resp
                     .headers()
@@ -317,14 +379,25 @@ impl Client {
                 continue;
             }
             let resp_headers = resp.headers().clone();
-            let bytes = resp.bytes().await.map_err(Error::from_reqwest)?;
+            let bytes = match resp.bytes().instrument(span.clone()).await {
+                Ok(b) => b,
+                Err(e) => {
+                    let error = Error::from_reqwest(e);
+                    record_failure(&span, &error);
+                    return Err(error);
+                }
+            };
             let raw = RawResponse {
                 url,
                 status,
                 headers: resp_headers,
                 body: String::from_utf8_lossy(&bytes).into_owned(),
             };
-            return check_status(raw, ctx);
+            let checked = check_status(raw, ctx);
+            if let Err(error) = &checked {
+                record_failure(&span, error);
+            }
+            return checked;
         }
         Err(Error::Protocol("zu viele Weiterleitungen".into()))
     }
@@ -469,6 +542,13 @@ fn shares_parent_domain(base: &Url, other: &Url) -> bool {
     }
     let parent = labels[1..].join(".");
     o == parent || o.ends_with(&format!(".{parent}"))
+}
+
+/// Marks a request span as failed with the stable [`Error::code`] (never
+/// the message, which may quote the provider's answer).
+fn record_failure(span: &tracing::Span, error: &Error) {
+    span.record("otel.status_code", "error");
+    span.record("error.type", error.code());
 }
 
 #[cfg(test)]

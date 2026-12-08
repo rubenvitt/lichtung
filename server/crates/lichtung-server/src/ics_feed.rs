@@ -79,6 +79,7 @@ use crate::error::{AppError, AppResult};
 use crate::events::store::{self as events_store, SyncState, Upsert};
 use crate::events::{default_zone, derive, normalize_ics};
 use crate::sync::{CalendarSyncReport, SyncReport};
+use tracing::Instrument as _;
 
 /// Regular fetch interval of an ICS subscription.
 pub const ICS_SYNC_INTERVAL: Duration = Duration::from_secs(15 * 60);
@@ -421,8 +422,23 @@ pub async fn fetch(
                     req = req.basic_auth(user, Some(password));
                 }
             }
-            let mut resp = req.send().await.map_err(map_reqwest)?;
+            let span = crate::telemetry::http_client_span("GET", &current, Some("ics"));
+            let mut trace_headers = reqwest::header::HeaderMap::new();
+            crate::telemetry::inject_context(&span, &mut trace_headers);
+            let mut resp = match req
+                .headers(trace_headers)
+                .send()
+                .instrument(span.clone())
+                .await
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    crate::telemetry::record_error(&span, "network");
+                    return Err(map_reqwest(e));
+                }
+            };
             let status = resp.status().as_u16();
+            crate::telemetry::record_client_status(&span, status);
             match status {
                 301 | 302 | 303 | 307 | 308 => {
                     let next = resp

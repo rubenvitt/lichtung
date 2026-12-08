@@ -103,6 +103,9 @@ impl IntoResponse for AppError {
         if let AppError::Internal(e) = &self {
             tracing::error!(error = ?e, "internal error");
         }
+        if self.status().is_server_error() {
+            crate::telemetry::record_error(&tracing::Span::current(), self.code());
+        }
         let body = json!({"error": {"code": self.code(), "message": self.to_string()}});
         let mut response = (self.status(), Json(body)).into_response();
         if matches!(self, AppError::Unauthorized) {

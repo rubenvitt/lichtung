@@ -203,15 +203,36 @@ impl App {
         self.inner.shutdown.clone()
     }
 
-    async fn blocking<T, F>(&self, f: F) -> AppResult<T>
+    /// Runs `f` on the blocking pool. Inside another span (request, sync
+    /// run) this is a `sqlite <operation>` span, the wait for the
+    /// connection included; on its own it gets none, so idle polling makes
+    /// no root spans. Only internal errors mark it as failed.
+    async fn blocking<T, F>(&self, operation: &'static str, f: F) -> AppResult<T>
     where
         T: Send + 'static,
         F: FnOnce(&Inner) -> AppResult<T> + Send + 'static,
     {
+        let span = if tracing::Span::current().is_none() {
+            tracing::Span::none()
+        } else {
+            tracing::info_span!(
+                "sqlite",
+                otel.name = %format_args!("sqlite {operation}"),
+                otel.kind = "client",
+                db.system.name = "sqlite",
+                db.operation.name = operation,
+            )
+        };
         let inner = self.inner.clone();
-        tokio::task::spawn_blocking(move || f(&inner))
+        let entered = span.clone();
+        let result = tokio::task::spawn_blocking(move || entered.in_scope(|| f(&inner)))
             .await
-            .map_err(|e| AppError::Internal(e.into()))?
+            .map_err(|e| AppError::Internal(e.into()))
+            .and_then(|r| r);
+        if let Err(AppError::Internal(_)) = &result {
+            crate::telemetry::record_error(&span, "internal");
+        }
+        result
     }
 
     /// Runs `f` with the writer connection (serialized with every other
@@ -221,7 +242,7 @@ impl App {
         T: Send + 'static,
         F: FnOnce(&mut Connection) -> AppResult<T> + Send + 'static,
     {
-        self.blocking(move |inner| f(&mut lock(&inner.writer)))
+        self.blocking("write", move |inner| f(&mut lock(&inner.writer)))
             .await
     }
 
@@ -233,7 +254,7 @@ impl App {
         T: Send + 'static,
         F: FnOnce(&Transaction<'_>) -> AppResult<T> + Send + 'static,
     {
-        self.blocking(move |inner| {
+        self.blocking("transaction", move |inner| {
             let mut conn = lock(&inner.writer);
             let tx = conn.transaction()?;
             let out = f(&tx)?;
@@ -366,7 +387,8 @@ impl App {
         T: Send + 'static,
         F: FnOnce(&Connection) -> AppResult<T> + Send + 'static,
     {
-        self.blocking(move |inner| f(&lock(&inner.reader))).await
+        self.blocking("read", move |inner| f(&lock(&inner.reader)))
+            .await
     }
 
     // ----- users ------------------------------------------------------------------
@@ -379,7 +401,7 @@ impl App {
     /// person) to the owner. The first login stores the identity; later
     /// logins refresh email and name.
     pub async fn sign_in(&self, identity: Identity) -> AppResult<User> {
-        self.blocking(move |inner| {
+        self.blocking("write", move |inner| {
             let conn = lock(&inner.writer);
             let owner =
                 db::user(&conn, inner.owner_id)?.context("Besitzer fehlt in der Datenbank")?;
@@ -431,7 +453,7 @@ impl App {
     pub async fn authenticate_session(&self, raw: &str) -> AppResult<Option<SessionAuth>> {
         let hash = auth::session_hash(self.session_key(), raw);
         let now = now_ms();
-        self.blocking(move |inner| {
+        self.blocking("session lookup", move |inner| {
             let found = db::find_session(&lock(&inner.reader), &hash, now)?;
             let Some(session) = found else {
                 return Ok(None);
@@ -482,7 +504,7 @@ impl App {
             return Ok(None);
         }
         let now = now_ms();
-        self.blocking(move |inner| {
+        self.blocking("token lookup", move |inner| {
             let found = db::find_token_by_hash(&lock(&inner.reader), &hash)?;
             let Some(token) = found else {
                 return Ok(None);
@@ -506,7 +528,7 @@ impl App {
 
     async fn authenticate_device(&self, hash: String) -> AppResult<Option<Principal>> {
         let now = now_ms();
-        self.blocking(move |inner| {
+        self.blocking("device lookup", move |inner| {
             let Some(device) = db::find_device_by_hash(&lock(&inner.reader), &hash)? else {
                 return Ok(None);
             };
@@ -611,7 +633,7 @@ impl App {
     /// after 90 days, mutation results after 30, see [`crate::sync_api`]),
     /// whether or not the backup succeeds.
     pub async fn backup_now(&self) -> AppResult<PathBuf> {
-        self.blocking(|inner| {
+        self.blocking("backup", |inner| {
             let purged = (|| -> AppResult<(usize, usize, crate::sync_api::Purged)> {
                 let mut conn = lock(&inner.writer);
                 let now = now_ms();

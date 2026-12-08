@@ -46,6 +46,7 @@ use std::time::Duration;
 use lichtung_caldav::{Client, CollectionState, Error as DavError, MultigetResult, ResourceEtag};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
+use tracing::Instrument as _;
 
 use crate::accounts::provider::{self, ProviderError};
 use crate::accounts::store as accounts_store;
@@ -171,7 +172,7 @@ pub(crate) fn spawn_claimed(
         };
         let shutdown = app.shutdown_token();
         let result = tokio::select! {
-            r = app.run_account_sync(&id) => Some(r),
+            r = app.run_account_sync(&id, true) => Some(r),
             () = shutdown.cancelled() => None,
         };
         if let Some(Err(e)) = &result {
@@ -194,10 +195,14 @@ impl App {
             app: self.clone(),
             id: id.to_owned(),
         };
-        self.run_account_sync(id).await
+        self.run_account_sync(id, false).await
     }
 
-    async fn run_account_sync(&self, id: &str) -> AppResult<SyncReport> {
+    /// One account run in its span `sync <provider>`: a root span for
+    /// background runs (`background`), else below the current span (the
+    /// request). Attributes: `lichtung.provider`, `lichtung.account.id`,
+    /// the counts; failures with the API error code.
+    async fn run_account_sync(&self, id: &str, background: bool) -> AppResult<SyncReport> {
         let row = {
             let id = id.to_owned();
             self.with_reader(move |conn| {
@@ -206,6 +211,50 @@ impl App {
             })
             .await?
         };
+        let name = format!("sync {}", row.kind.as_str());
+        let span = if background {
+            crate::background_span!(
+                name.as_str(),
+                lichtung.provider = row.kind.as_str(),
+                lichtung.account.id = %row.id,
+                lichtung.sync.trigger = "schedule",
+                lichtung.sync.added = tracing::field::Empty,
+                lichtung.sync.updated = tracing::field::Empty,
+                lichtung.sync.deleted = tracing::field::Empty,
+            )
+        } else {
+            tracing::info_span!(
+                "sync",
+                otel.name = %name,
+                lichtung.provider = row.kind.as_str(),
+                lichtung.account.id = %row.id,
+                lichtung.sync.trigger = "request",
+                lichtung.sync.added = tracing::field::Empty,
+                lichtung.sync.updated = tracing::field::Empty,
+                lichtung.sync.deleted = tracing::field::Empty,
+            )
+        };
+        let result = self
+            .run_account_sync_in_span(row)
+            .instrument(span.clone())
+            .await;
+        match &result {
+            Ok(report) => {
+                span.record("lichtung.sync.added", report.events.added);
+                span.record("lichtung.sync.updated", report.events.updated);
+                span.record("lichtung.sync.deleted", report.events.deleted);
+            }
+            Err(e) => crate::telemetry::record_error(&span, e.code()),
+        }
+        result
+    }
+
+    async fn run_account_sync_in_span(
+        &self,
+        row: accounts_store::AccountRow,
+    ) -> AppResult<SyncReport> {
+        let id = row.id.clone();
+        let id = id.as_str();
         if row.kind == AccountKind::Ics {
             return self.run_ics_sync(row).await;
         }
@@ -360,6 +409,30 @@ impl App {
     /// One sync round of a calendar (see the module docs). Writes nothing
     /// unless every remote call succeeded.
     pub async fn sync_calendar(
+        &self,
+        client: &Client,
+        calendar_id: &str,
+    ) -> Result<CalendarSyncReport, SyncError> {
+        let span = tracing::info_span!(
+            "sync calendar",
+            lichtung.calendar.id = %calendar_id,
+            lichtung.sync.full = tracing::field::Empty,
+        );
+        let result = self
+            .sync_calendar_in_span(client, calendar_id)
+            .instrument(span.clone())
+            .await;
+        match &result {
+            Ok(report) => {
+                span.record("lichtung.sync.full", report.full);
+            }
+            Err(SyncError::Provider(e)) => crate::telemetry::record_error(&span, e.code()),
+            Err(SyncError::App(e)) => crate::telemetry::record_error(&span, e.code()),
+        }
+        result
+    }
+
+    async fn sync_calendar_in_span(
         &self,
         client: &Client,
         calendar_id: &str,

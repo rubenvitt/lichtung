@@ -79,6 +79,23 @@ fn summary_suffix(s: &str) -> String {
 }
 
 impl Error {
+    /// A stable, short code for the kind of error (logs, trace spans); holds
+    /// nothing from the provider's answer except the HTTP status.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Error::Unauthorized => "unauthorized",
+            Error::PreconditionFailed => "precondition_failed",
+            Error::NotFound => "not_found",
+            Error::SyncTokenInvalid => "sync_token_invalid",
+            Error::Forbidden { .. } => "forbidden",
+            Error::RateLimited { .. } => "rate_limited",
+            Error::Unavailable { .. } => "unavailable",
+            Error::Rejected { .. } => "rejected",
+            Error::Protocol(_) => "protocol",
+            Error::InvalidInput(_) => "invalid_input",
+        }
+    }
+
     /// `true` for errors where trying again later may succeed
     /// ([`Error::RateLimited`], [`Error::Unavailable`]).
     pub fn is_retryable(&self) -> bool {

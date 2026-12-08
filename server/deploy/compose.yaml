@@ -26,6 +26,12 @@ services:
       - LICHTUNG_DATA_DIR=/data
       - LICHTUNG_BACKUP_HOUR=3
       - TZ=Europe/Berlin
+      # Traces und JSON-Logs (LIC-77, docs/betrieb.md „Tracing und Logs“): ohne
+      # OTEL_EXPORTER_OTLP_ENDPOINT sendet der Server nichts. Dazu das Netz des
+      # OTLP-Empfängers (hier `telemetry`) unter networks ergänzen.
+      # - LICHTUNG_LOG_FORMAT=json
+      # - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-gateway:4318
+      # - OTEL_SERVICE_NAME=lichtung
     volumes:
       # Der Container läuft als uid/gid 10001: vorher `sudo chown 10001:10001 data`.
       - ./data:/data

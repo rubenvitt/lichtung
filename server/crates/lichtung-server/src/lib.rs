@@ -27,6 +27,7 @@
 //! - [`apns`]: silent push notifications to the iOS app (LIC-27)
 //! - [`backup`]: nightly `VACUUM INTO` backups
 //! - [`healthcheck`]: client for the `healthcheck` subcommand
+//! - [`telemetry`]: log format and OpenTelemetry traces (LIC-77)
 
 pub mod accounts;
 pub mod apns;
@@ -51,6 +52,7 @@ pub mod oauth;
 pub mod openings;
 pub mod sync;
 pub mod sync_api;
+pub mod telemetry;
 pub mod writes;
 
 use std::future::IntoFuture;

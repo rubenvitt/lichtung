@@ -77,6 +77,7 @@ pub use slots::Slot;
 use slots::{bookable, Rules};
 pub use store::OpeningKind;
 use store::{BookingRow, OpeningRow, SuggestionRow};
+use tracing::Instrument as _;
 
 /// Path of the public booking page: `<public_url>/o/<token>`.
 pub const PUBLIC_PATH: &str = "o";
@@ -1366,7 +1367,13 @@ fn not_found() -> AppError {
 pub async fn run_cleanup(app: App) {
     let shutdown = app.shutdown_token();
     loop {
-        if let Err(e) = app.clean_up_openings(Utc::now()).await {
+        let span = crate::background_span!("openings cleanup");
+        let result = app
+            .clean_up_openings(Utc::now())
+            .instrument(span.clone())
+            .await;
+        if let Err(e) = result {
+            crate::telemetry::record_error(&span, e.code());
             tracing::error!(error = %e, "openings cleanup failed");
         }
         tokio::select! {

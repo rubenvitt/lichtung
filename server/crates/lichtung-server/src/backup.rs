@@ -3,6 +3,7 @@
 use chrono::{DateTime, Days, LocalResult, TimeZone};
 
 use crate::app::App;
+use tracing::Instrument as _;
 
 /// The next full hour `hour:00` (local time of `now`'s zone) strictly after
 /// `now`. Skips over a DST gap by taking the first valid instant after it.
@@ -43,7 +44,9 @@ pub async fn run_nightly(app: App) {
             _ = shutdown.cancelled() => return,
             _ = tokio::time::sleep(wait) => {}
         }
-        if let Err(e) = app.backup_now().await {
+        let span = crate::background_span!("backup");
+        if let Err(e) = app.backup_now().instrument(span.clone()).await {
+            crate::telemetry::record_error(&span, e.code());
             tracing::error!(error = %e, "nightly backup failed");
         }
     }

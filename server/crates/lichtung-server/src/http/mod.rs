@@ -85,7 +85,13 @@ pub fn router(app: App, oidc: Option<Arc<OidcClient>>) -> Router {
             X_FRAME_OPTIONS,
             HeaderValue::from_static("DENY"),
         ))
-        .layer(TraceLayer::new_for_http())
+        .layer(
+            // Runs after routing, so the span knows the route template
+            // (see `telemetry::http_server_span`).
+            TraceLayer::new_for_http()
+                .make_span_with(crate::telemetry::http_server_span)
+                .on_response(crate::telemetry::on_http_response),
+        )
 }
 
 /// Lichtung has no web UI: without listed templates `/` only says what

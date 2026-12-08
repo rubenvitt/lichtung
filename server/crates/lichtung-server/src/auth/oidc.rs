@@ -27,6 +27,22 @@ use url::Url;
 use crate::app::Identity;
 use crate::auth::{pkce_challenge, random_secret};
 use crate::config::OidcConfig;
+use tracing::Instrument as _;
+
+/// Span of a call to the OIDC provider (host only).
+fn client_span(method: &str, url: &str) -> tracing::Span {
+    match Url::parse(url) {
+        Ok(url) => crate::telemetry::http_client_span(method, &url, Some("oidc")),
+        Err(_) => tracing::Span::none(),
+    }
+}
+
+/// `traceparent` for a call to the OIDC provider (self-hosted, may trace too).
+fn trace_headers(span: &tracing::Span) -> reqwest::header::HeaderMap {
+    let mut headers = reqwest::header::HeaderMap::new();
+    crate::telemetry::inject_context(span, &mut headers);
+    headers
+}
 
 /// How long a started login may take.
 pub const LOGIN_TTL: Duration = Duration::from_secs(10 * 60);
@@ -204,12 +220,19 @@ impl OidcClient {
     }
 
     async fn get_json<T: serde::de::DeserializeOwned>(&self, url: &str) -> Result<T, OidcError> {
+        let span = client_span("GET", url);
         let response = self
             .http
             .get(url)
+            .headers(trace_headers(&span))
             .send()
+            .instrument(span.clone())
             .await
-            .map_err(|e| OidcError::Provider(e.to_string()))?;
+            .map_err(|e| {
+                crate::telemetry::record_error(&span, "network");
+                OidcError::Provider(e.to_string())
+            })?;
+        crate::telemetry::record_client_status(&span, response.status().as_u16());
         if !response.status().is_success() {
             return Err(OidcError::Provider(format!(
                 "{url} antwortet mit {}",
@@ -310,14 +333,21 @@ impl OidcClient {
         if let Some(secret) = &self.config.client_secret {
             form.push(("client_secret", secret.as_str()));
         }
+        let span = client_span("POST", provider.metadata.token_endpoint.as_str());
         let response = self
             .http
             .post(provider.metadata.token_endpoint.clone())
             .header(reqwest::header::ACCEPT, "application/json")
+            .headers(trace_headers(&span))
             .form(&form)
             .send()
+            .instrument(span.clone())
             .await
-            .map_err(|e| OidcError::Provider(e.to_string()))?;
+            .map_err(|e| {
+                crate::telemetry::record_error(&span, "network");
+                OidcError::Provider(e.to_string())
+            })?;
+        crate::telemetry::record_client_status(&span, response.status().as_u16());
         if !response.status().is_success() {
             let status = response.status();
             let body = response.text().await.unwrap_or_default();

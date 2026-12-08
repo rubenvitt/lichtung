@@ -4,7 +4,6 @@
 use std::process::ExitCode;
 
 use lichtung_server::Config;
-use tracing_subscriber::EnvFilter;
 
 const USAGE: &str = "\
 Aufruf:
@@ -43,20 +42,17 @@ async fn main() -> ExitCode {
 }
 
 async fn serve() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("info,tower_http=info")),
-        )
-        .init();
+    // Logs (text or JSON) and, with OTEL_EXPORTER_OTLP_ENDPOINT, traces.
+    let telemetry = lichtung_server::telemetry::init();
     let config = match Config::from_env() {
         Ok(c) => c,
         Err(e) => {
             eprintln!("{e}");
+            telemetry.shutdown().await;
             return ExitCode::FAILURE;
         }
     };
-    match lichtung_server::run(config).await {
+    let code = match lichtung_server::run(config).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             tracing::error!(error = ?e, "server stopped with an error");
@@ -64,7 +60,10 @@ async fn serve() -> ExitCode {
             eprintln!("Lichtung-Server beendet: {e:#}");
             ExitCode::FAILURE
         }
-    }
+    };
+    // The last spans (shutdown included) before the process ends.
+    telemetry.shutdown().await;
+    code
 }
 
 fn reset_secret_key() -> ExitCode {

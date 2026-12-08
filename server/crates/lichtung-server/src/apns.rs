@@ -33,6 +33,7 @@ use crate::app::{now_ms, App};
 use crate::config::ApnsConfig;
 use crate::db::{self, PushTarget};
 use crate::error::AppResult;
+use tracing::Instrument as _;
 
 /// The two APNs environments a token can belong to.
 pub const SANDBOX: &str = "sandbox";
@@ -160,6 +161,8 @@ impl ApnsClient {
             Err(e) => return Delivery::Unauthorized(format!("JWT: {e}")),
         };
         let expiration = now_ms() / 1000 + EXPIRATION_SECS;
+        // No `traceparent` here: Apple's API gets only its own headers.
+        let span = crate::telemetry::http_client_span("POST", &url, Some("apns"));
         let response = self
             .http
             .post(url)
@@ -173,12 +176,17 @@ impl ApnsClient {
             .header("content-type", "application/json")
             .body(PAYLOAD)
             .send()
+            .instrument(span.clone())
             .await;
         let response = match response {
             Ok(r) => r,
-            Err(e) => return Delivery::Failed(e.to_string()),
+            Err(e) => {
+                crate::telemetry::record_error(&span, "network");
+                return Delivery::Failed(e.to_string());
+            }
         };
         let status = response.status().as_u16();
+        crate::telemetry::record_client_status(&span, status);
         if status == 200 {
             return Delivery::Sent;
         }
@@ -332,9 +340,13 @@ pub async fn run_notifier(app: App) {
             continue;
         }
         pushed = seq;
-        match notify_devices(&app, &client).await {
+        let span = crate::background_span!("silent push round");
+        match notify_devices(&app, &client).instrument(span.clone()).await {
             Ok(n) => tracing::debug!(sent = n, "silent push round"),
-            Err(e) => tracing::warn!(error = %e, "silent push round failed"),
+            Err(e) => {
+                crate::telemetry::record_error(&span, e.code());
+                tracing::warn!(error = %e, "silent push round failed");
+            }
         }
         // Changes in the meantime mark the receiver; they follow after the pause.
         tokio::select! {

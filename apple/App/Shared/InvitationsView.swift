@@ -272,12 +272,13 @@ struct InvitationResponseButtons: View {
 
     var body: some View {
         // Schmale Spalte (rechte Spalte am Mac): untereinander statt abgeschnitten.
+        // Schmal (iPhone): erst ohne Symbole nebeneinander, erst dann untereinander.
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { buttons }
-            VStack(alignment: .leading, spacing: 6) { buttons }
+            HStack(spacing: 8) { buttons }.labelStyle(.titleAndIcon)
+            HStack(spacing: 6) { buttons }.labelStyle(.titleOnly)
+            VStack(alignment: .leading, spacing: 6) { buttons }.labelStyle(.titleAndIcon)
         }
         .controlSize(.small)
-        .labelStyle(.titleAndIcon)
     }
 
     private var buttons: some View {

@@ -152,7 +152,17 @@ struct DayGridView: View {
         // Über dieselbe `ScrollPosition` wie das Mitscrollen; `ScrollViewReader.scrollTo`
         // kam gegen die gebundene Position nicht an (Raster blieb bei 0 Uhr).
         // Etwas über 7 Uhr, damit die Beschriftung „07:00“ nicht oben angeschnitten ist.
-        .onAppear { scroller.position.scrollTo(y: hourHeight * 7 - 10) }
+        // Ist heute zu sehen und schon später, eine Stunde vor jetzt, damit die Jetzt-Linie sichtbar ist.
+        .onAppear { scroller.position.scrollTo(y: hourHeight * initialHour - 10) }
+    }
+
+    /// Erste sichtbare Stunde beim Öffnen: 7 Uhr, mit heute im Bild höchstens eine Stunde vor jetzt.
+    private var initialHour: CGFloat {
+        let offset = start.days(until: model.today)
+        guard offset >= 0, offset < dayCount else { return 7 }
+        let parts = model.calendar.dateComponents([.hour, .minute], from: Date())
+        let now = CGFloat(parts.hour ?? 0) + CGFloat(parts.minute ?? 0) / 60
+        return min(max(7, now - 1), 18)
     }
 
     /// Kopf: Fokus-Tag ausgeschrieben und groß, übrige „Mo 9“. Die KW steht in der Toolbar.

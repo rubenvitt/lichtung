@@ -100,7 +100,15 @@ struct PhoneRootView: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 16)
+        .padding(.top, 14)
         .padding(.bottom, 8)
+        // Inhalt läuft nicht sichtbar um das Feld herum, sondern blendet darunter aus.
+        .background(alignment: .bottom) {
+            LinearGradient(stops: [.init(color: Theme.shade.opacity(0), location: 0), .init(color: Theme.shade, location: 0.35)],
+                           startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea(edges: .bottom)
+                .allowsHitTesting(false)
+        }
         .accessibilityLabel("Neuer Termin")
         .accessibilityHint("Öffnet die Eingabe als Satz")
     }

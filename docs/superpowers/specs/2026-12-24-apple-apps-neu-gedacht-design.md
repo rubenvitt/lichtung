@@ -52,7 +52,7 @@ Der Nutzer findet UI und UX beider Apps auch nach der Neugestaltung vom 10.11. s
 `TodayTimeline.rows(_ occurrences:, now:, calendar:, days: 3) -> [TimelineSection]`
 
 - Abschnitte: heute, morgen, übermorgen (Überschrift wie `AgendaBuilder.heading`, heute ohne Überschrift, da der Titel „Heute“ sagt). Leere Folgetage fehlen.
-- Zeilen je Abschnitt: ganztägige zuerst (`allDay`), dann zeitgebundene nach `CalendarQuery.displayOrder`, dazwischen Lücken aus 4.1 (`gap`). Heute zusätzlich die Zeile `now` an ihrer Stelle (nach allem, was vor `now` begonnen hat).
+- Zeilen je Abschnitt: ganztägige zuerst (`allDay`), dann zeitgebundene nach `CalendarQuery.displayOrder`, heute dazwischen Lücken aus 4.1 (`gap`; Folgetage ohne Lücken, das wäre Lärm), dazu die Zeile `now` an ihrer Stelle (nach allem, was vor `now` begonnen hat).
 - Vergangene Termine von heute bleiben in der Liste (gedimmt, Zustand `past`), damit man zurückscrollen kann; die Ansicht scrollt beim Öffnen zur Zeile `now`.
 - `next`: der nächste oder laufende zeitgebundene Termin von heute für die Fläche „Als Nächstes“, mit Satz „Als Nächstes, in 31 Minuten“, „Läuft noch bis 11:45“, ab 60 Minuten „Als Nächstes, um 14:00“. Ohne: `nil` (Fläche entfällt, stattdessen die Lücke „Ab 10:30 frei“).
 

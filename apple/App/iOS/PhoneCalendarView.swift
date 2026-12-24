@@ -172,7 +172,7 @@ struct PhoneMonthView: View {
         return VStack(spacing: 3) {
             Text(verbatim: "\(day.day)")
                 .font(Theme.digits(.body, weight: isToday || isSelected ? .semibold : .regular))
-                .foregroundStyle(isToday ? Theme.onLight : (inMonth ? (ticker.isWeekend ? Theme.text2 : Theme.text1) : Theme.text3))
+                .foregroundStyle(isToday ? Theme.onLight : (inMonth ? Theme.text1 : Theme.text3))
                 .frame(width: 32, height: 32)
                 .background {
                     if isToday {

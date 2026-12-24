@@ -14,6 +14,7 @@ struct TodayView: View {
             content(now: context.date)
         }
         .navigationTitle("Heute")
+        .navigationBarTitleDisplayMode(.inline)
         .navigationBarTitleDisplayMode(.large)
         .background(Theme.shade)
         .refreshable { await model.refresh() }
@@ -80,7 +81,7 @@ struct TodayView: View {
                 Text(DayGridView.clockText(date, calendar: model.calendar))
                     .font(Theme.digits(.footnote, weight: .semibold))
                     .foregroundStyle(Theme.sun)
-                    .frame(width: 48, alignment: .trailing)
+                    .frame(width: 58, alignment: .trailing)
                 Circle().fill(Theme.sun).frame(width: 8, height: 8)
                 Rectangle().fill(Theme.sun).frame(height: 1.5)
             }
@@ -137,8 +138,10 @@ private struct AllDayLine: View {
             HStack(spacing: 12) {
                 Text("ganztägig")
                     .font(.caption)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .foregroundStyle(Theme.text2)
-                    .frame(width: 48, alignment: .trailing)
+                    .frame(width: 58, alignment: .trailing)
                 Text(occ.title)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Theme.eventInk(color))
@@ -183,7 +186,7 @@ private struct EventLine: View {
                         .foregroundStyle(Theme.text2)
                 }
             }
-            .frame(width: 48, alignment: .trailing)
+            .frame(width: 58, alignment: .trailing)
             .padding(.top, 2)
             Circle()
                 .fill(color.opacity(isPast ? 0.4 : 1))
@@ -236,7 +239,7 @@ private struct GapLine: View {
                            at: LocalDateTime(QuickEntryConflicts.roundUpToHalfHour(gap.start, calendar: model.calendar), calendar: model.calendar))
         } label: {
             HStack(spacing: 12) {
-                Color.clear.frame(width: 48, height: 1)
+                Color.clear.frame(width: 58, height: 1)
                 HStack {
                     Text(FreeTime.label(gap, calendar: model.calendar))
                         .foregroundStyle(Theme.text2)

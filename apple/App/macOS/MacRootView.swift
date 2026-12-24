@@ -20,13 +20,12 @@ import UniformTypeIdentifiers
 struct MacRootView: View {
     @Environment(AppModel.self) private var model
 
-    @AppStorage("inspectorVisible") private var inspectorVisible = true
     @AppStorage("hourHeight") private var hourHeight = Double(DayGridView.minimumHourHeight)
     /// Stundenhöhe zu Beginn des Aufziehens; die Vergrößerung zählt ab dort.
     @State private var pinchBase: Double?
     /// Stundenhöhe während des Aufziehens; gespeichert wird erst am Ende.
     @State private var pinchHeight: Double?
-    /// Breite des Fensterinhalts; darunter blendet sich die rechte Spalte aus.
+    /// Breite des Kalenderbereichs; darunter wird die Toolbar knapper.
     @State private var contentWidth: CGFloat = .infinity
     /// Text und Modus des Felds liegen hier: Beim Wechsel zwischen schmaler und
     /// breiter Toolbar entsteht ein neues Feld, der Entwurf soll bleiben.
@@ -37,14 +36,9 @@ struct MacRootView: View {
     @FocusState private var calendarFocused: Bool
 
     static let hourHeightRange = Double(DayGridView.minimumHourHeight)...120.0
-    /// Schmaler als das, blendet sich die rechte Spalte von selbst aus (Spec §8)
-    /// und kommt wieder, wenn das Fenster breiter wird und sie eingeschaltet ist.
-    static let inspectorMinWidth: CGFloat = 900
-    static let minWidth: CGFloat = 720
+    static let minWidth: CGFloat = 560
     /// Darunter wird die Toolbar knapper (`compact`).
-    static let compactToolbarWidth: CGFloat = 1100
-
-    private var showsInspector: Bool { inspectorVisible && contentWidth >= Self.inspectorMinWidth }
+    static let compactToolbarWidth: CGFloat = 900
     /// Schmales Fenster: Titel ohne Jahr, Feld schmaler, Umschalter als Menü, damit
     /// Blättern, „Heute“ und der Umschalter nicht ins Überlaufmenü rutschen.
     private var compact: Bool { contentWidth < Self.compactToolbarWidth }
@@ -55,38 +49,31 @@ struct MacRootView: View {
 
     var body: some View {
         @Bindable var model = model
-        HStack(spacing: 0) {
+        NavigationSplitView {
+            MacSidebar()
+        } detail: {
             keyboardDetail
-                // Wischen nur über dem Kalender, nicht über Spalte und Toolbar.
+                // Wischen nur über dem Kalender, nicht über Seitenleiste und Toolbar.
                 .background { TrackpadPagingMonitor { model.step($0) } }
-            if showsInspector {
-                InspectorColumn()
-            }
-        }
-        .frame(minWidth: Self.minWidth)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
-        // Für ⌃⌘I im Menü: aus, solange die Spalte nicht passt.
-        .onChange(of: contentWidth >= Self.inspectorMinWidth, initial: true) { _, fits in model.inspectorFits = fits }
-        .background(Theme.shade)
-        // Was weiter innen steht, landet in der Toolbar weiter rechts: Anfragen,
-        // Sync-Probleme und ganz rechts der Knopf für die Spalte.
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { inspectorVisible.toggle() } label: {
-                    Label("Rechte Spalte", systemImage: "sidebar.right")
-                }
-                .help(contentWidth < Self.inspectorMinWidth ? "Für die rechte Spalte ist das Fenster zu schmal"
-                    : inspectorVisible ? "Rechte Spalte ausblenden (⌃⌘I)" : "Rechte Spalte einblenden (⌃⌘I)")
-                .disabled(contentWidth < Self.inspectorMinWidth)
-            }
+                .frame(minWidth: Self.minWidth)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
+                .background(Theme.shade)
+                .toolbar { detailToolbar }
         }
         .syncProblemsButton() // Konflikte, abgelehnte Änderungen (LIC-70)
         .invitationsButton() // Terminanfragen (LIC-30)
         .navigationTitle(windowTitle)
         // Der Titel steht als Knopf in der Toolbar (Mini-Monat).
         .toolbar(removing: .title)
-        .toolbar {
-            // Schmal und breit als getrennte Einträge: Die Toolbar misst einen
+        .sheet(item: $model.selectedOccurrence, onDismiss: { model.detailDismissed() }) { occ in
+            EventDetailView(occurrence: occ).frame(minWidth: 360, minHeight: 420)
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var detailToolbar: some ToolbarContent {
+        @Bindable var model = model
+        // Schmal und breit als getrennte Einträge: Die Toolbar misst einen
             // Eintrag nur einmal; ändert er nur seine Breite, überlappt er die
             // Nachbarn. Alles links (`.navigation`), damit Blättern, „Heute“ und
             // das Feld nicht ins Überlaufmenü rutschen; in der Mitte
@@ -118,10 +105,6 @@ struct MacRootView: View {
                 }
                 .help("Kalender-Set")
             }
-        }
-        .sheet(item: $model.selectedOccurrence, onDismiss: { model.detailDismissed() }) { occ in
-            EventDetailView(occurrence: occ).frame(minWidth: 360, minHeight: 420)
-        }
     }
 
     /// ⌘← und ⌘→ liegen im Menü „Darstellung“ (LIC-50): Als Kürzel der
@@ -340,8 +323,6 @@ struct LichtungCommands: Commands {
     /// Fokus im Kalenderfeld; sonst sind die Menüpunkte aus und die Taste
     /// bleibt beim Text (LIC-50).
     @FocusedValue(\.calendarKeyboardFocus) private var calendarKeyboardFocus: Bool?
-    /// Rechte Spalte im Hauptfenster (`MacRootView`).
-    @AppStorage("inspectorVisible") private var inspectorVisible = true
 
     var body: some Commands {
         // MARK: Editor (LIC-20)
@@ -372,9 +353,6 @@ struct LichtungCommands: Commands {
         // Dazu ⌘← und ⌘→ (LIC-50).
         CommandGroup(before: .toolbar) {
             ViewModeMenuItems(model: model, calendarFocused: calendarKeyboardFocus == true)
-            Button(inspectorVisible ? "Rechte Spalte ausblenden" : "Rechte Spalte einblenden") { inspectorVisible.toggle() }
-                .keyboardShortcut("i", modifiers: [.command, .control])
-                .disabled(!model.inspectorFits)
             Divider()
         }
         // Aktionen am markierten Termin; ohne Markierung ausgegraut.

@@ -24,9 +24,8 @@ import AppKit // NSCursor am Griff
 /// scrollt das Raster beim Ziehen mit. Die Vorschau bleibt stehen, bis der
 /// neue Stand da ist.
 ///
-/// Fokus-Tag (Spec §5): In der Woche ist `model.focusDay` breiter
-/// (`ColumnWidths`). Kopf, ganztägige Zeile, Tagesspalten und das Ziehen in
-/// andere Tage rechnen mit derselben Instanz.
+/// Spalten (Spec 2026-12-24 §4.4): Alle Tage sind gleich breit. In der Spalte
+/// von heute stehen die freien Zeiten (`FreeTime`) als gestrichelte Flächen.
 struct DayGridView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -48,14 +47,28 @@ struct DayGridView: View {
     /// Breite links vor den Tagesspalten.
     private var leadingWidth: CGFloat { gutter + (model.secondaryTimeZone == nil ? 0 : zoneGutter) }
 
-    /// Spaltenbreiten; in der Tagesansicht eine Spalte ohne Fokus.
+    /// Spaltenbreiten: alle Tage gleich breit (Spec 2026-12-24 §4.4).
     private var widths: ColumnWidths {
-        ColumnWidths(columns: dayCount, focus: dayCount > 1 ? start.days(until: model.focusDay) : nil)
+        ColumnWidths(columns: dayCount, focus: nil)
     }
 
-    /// In der Tagesansicht ist der eine Tag der Fokus-Tag.
+    /// Ausführliche Blöcke (Zeit, Ort, „Beitreten“): am Mac in jeder Spalte,
+    /// am iPhone nur in der Tagesansicht.
     private func isFocus(_ day: LocalDate) -> Bool {
-        dayCount == 1 || day == model.focusDay
+        #if os(macOS)
+        true
+        #else
+        dayCount == 1
+        #endif
+    }
+
+    /// Termine nebeneinander, bevor „+n“ greift.
+    private var maxColumns: Int {
+        #if os(macOS)
+        dayCount == 1 ? 6 : 4
+        #else
+        dayCount == 1 ? 5 : 3
+        #endif
     }
 
     /// Ganztägige und mindestens 24 Stunden lange Termine stehen oben in der Zeile.
@@ -106,8 +119,9 @@ struct DayGridView: View {
                         day: day,
                         index: index,
                         dayCount: dayCount,
-                        layout: TimelineLayout.day(timed, day: day, calendar: model.calendar, maxColumns: focus ? 5 : 3),
+                        layout: TimelineLayout.day(timed, day: day, calendar: model.calendar, maxColumns: maxColumns),
                         isFocus: focus,
+                        freeTime: day == model.today ? timed : nil,
                         widths: widths,
                         daysX: leadingWidth,
                         hourHeight: hourHeight,
@@ -159,7 +173,7 @@ struct DayGridView: View {
                     isToday: day == model.today,
                     isSelected: day == model.selectedDay,
                     isWeekend: day.weekday.rawValue >= 6,
-                    isFocus: isFocus(day),
+                    isFocus: dayCount == 1,
                     focusSize: focusHeaderSize
                 )
                     .frame(width: daysWidth * CGFloat(widths.fractions[start.days(until: day)]), alignment: .leading)
@@ -186,7 +200,7 @@ struct DayGridView: View {
     @ViewBuilder
     private func selectedDayMarker(_ day: LocalDate) -> some View {
         #if os(macOS)
-        if dayCount > 1 && day == model.selectedDay && day != model.focusDay {
+        if dayCount > 1 && day == model.selectedDay && day != model.today {
             RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.light.opacity(0.08))
                 .padding(.horizontal, 2)
         }
@@ -369,8 +383,10 @@ struct DayColumn: View {
     let dayCount: Int
     /// Blöcke, Rahmen und „+n“ des Tages (`TimelineLayout.day`).
     let layout: TimelineDay
-    /// Fokus-Tag: Zeit an Rahmen, Ort und „Beitreten“ an Blöcken, „+n“ als Liste.
+    /// Ausführlich: Zeit an Rahmen, Ort und „Beitreten“ an Blöcken.
     let isFocus: Bool
+    /// Termine des Tages, aus denen die freien Zeiten gerechnet werden; nur heute.
+    var freeTime: [Occurrence]? = nil
     /// Spaltenbreiten der sichtbaren Tage (Ziehen in andere Tage, Vorschau dort).
     let widths: ColumnWidths
     /// Linker Rand der Tagesspalten im Ausschnitt (`GridScroller.viewportSpace`).
@@ -434,6 +450,15 @@ struct DayColumn: View {
                 if let zoneLabels {
                     zoneLabelOverlay(zoneLabels)
                 }
+                // Freie Zeiten (Spec 2026-12-24 §5): nur zum Ansehen, Anlegen geht wie in leerer Fläche.
+                if let freeTime {
+                    TimelineView(.everyMinute) { context in
+                        ForEach(FreeTime.gaps(freeTime, on: day, now: context.date, calendar: model.calendar)) { gap in
+                            gapView(gap, width: width, height: height)
+                        }
+                    }
+                    .allowsHitTesting(false)
+                }
                 // Jetzt-Linie hinter den Terminen (Spec §5).
                 TimelineView(.everyMinute) { context in
                     if let line = TimelineLayout.nowLine(context.date, day: day, calendar: model.calendar) {
@@ -491,7 +516,7 @@ struct DayColumn: View {
         #endif
         // Abgebrochene Züge kommen nicht bis `onEnded`.
         .onChange(of: drag == nil) { _, ended in
-            if ended { scroller.dragEnded() }
+            if ended { scroller.dragEnded() } else { model.popoverOccurrenceId = nil }
         }
         // Der neue Stand ist da: Die Blöcke zeigen ihn selbst.
         .onChange(of: layout) { _, newLayout in
@@ -549,6 +574,29 @@ struct DayColumn: View {
         }
     }
 
+    // MARK: Freie Zeiten
+
+    @ViewBuilder
+    private func gapView(_ gap: FreeGap, width: CGFloat, height: CGFloat) -> some View {
+        if let frame = GridInteraction.frame(of: DateInterval(start: gap.start, end: gap.end), day: day, calendar: model.calendar) {
+            let gapHeight: CGFloat = max(0, height * CGFloat(frame.height) - 4)
+            Text(FreeTime.label(gap, calendar: model.calendar))
+                .font(.caption)
+                .foregroundStyle(Theme.text2)
+                .lineLimit(1)
+                .padding(.horizontal, 7)
+                .padding(.top, 4)
+                .frame(width: max(0, width - 4), height: gapHeight, alignment: .topLeading)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(Theme.gapLine, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                }
+                .clipped()
+                .offset(x: 2, y: height * CGFloat(frame.top) + 2)
+                .accessibilityLabel(FreeTime.label(gap, calendar: model.calendar))
+        }
+    }
+
     // MARK: Blöcke
 
     /// Waagerechte Lage eines Blocks: rechts der Rahmen, die ihn überdecken, dann nach Spalte.
@@ -589,6 +637,11 @@ struct DayColumn: View {
                     menuOccurrenceId = nil
                 }
                 .onDisappear { runPendingMenuAction() }
+            }
+            #else
+            // Popover am Termin statt Blatt (Spec 2026-12-24 §5).
+            .popover(isPresented: popoverBinding(for: occ.id), arrowEdge: .trailing) {
+                EventPopover(occurrence: occ).environment(model)
             }
             #endif
             .offset(x: rect.x, y: height * block.top)
@@ -638,7 +691,6 @@ struct DayColumn: View {
                     }
                 }
                 .font(.system(size: 10, weight: isHighlighted ? .semibold : .regular))
-                .fontWidth(isFocus ? .standard : .condensed)
                 .foregroundStyle(state == .past ? Theme.text2 : Theme.text1)
                 .lineLimit(1)
                 // Vor `frame`: Nur der Titel selbst ist Trefferfläche, nicht die Zeile.
@@ -678,7 +730,7 @@ struct DayColumn: View {
         let x: CGFloat = inset + columnWidth * CGFloat(overflow.column) + 1
         let count = overflow.hidden.count
         return Button {
-            if isFocus { shownOverflow = overflow.id } else { model.focus(day) }
+            shownOverflow = overflow.id
         } label: {
             Text(verbatim: "+\(count)")
                 .font(Theme.digits(.caption, weight: .semibold))
@@ -706,8 +758,17 @@ struct DayColumn: View {
         }
         .offset(x: x, y: height * overflow.top)
         .accessibilityLabel("\(count) weitere Termine")
-        .accessibilityHint(isFocus ? "Zeigt sie als Liste" : "Macht den Tag breit")
+        .accessibilityHint("Zeigt sie als Liste")
     }
+
+    #if os(macOS)
+    private func popoverBinding(for id: String) -> Binding<Bool> {
+        Binding(
+            get: { model.popoverOccurrenceId == id },
+            set: { shown in if !shown, model.popoverOccurrenceId == id { model.popoverOccurrenceId = nil } }
+        )
+    }
+    #endif
 
     private func overflowBinding(_ id: String) -> Binding<Bool> {
         Binding(
@@ -1296,10 +1357,13 @@ struct EventBlockView: View {
         let isHighlighted: Bool = model.highlightedOccurrence?.id == occurrence.id
         // Laufend: Titel und Zeit in derselben deckenden Farbe, Rang nur über Größe und Gewicht.
         let runningText: Color = Theme.onRunning(for: model.colorHex(for: occurrence.calendarId))
-        let titleColor: Color = state == .running ? runningText : (state == .past ? Theme.text2 : Theme.text1)
-        // Kommend Text 1: Text 2 erreicht auf der getönten Fläche keine 4,5:1 (3,7–4,4).
-        let detailColor: Color = state == .running ? runningText : (state == .past ? Theme.text2 : Theme.text1)
-        let fill: Color = state == .running ? color : (state == .past ? Color.clear : Theme.eventFill(color))
+        // Kommend in der abgedunkelten Kalenderfarbe (hell) bzw. Text 1 (dunkel), Spec 2026-12-24 §7.
+        let ink: Color = Theme.eventInk(color)
+        let titleColor: Color = state == .running ? runningText : (state == .past ? Theme.text2 : ink)
+        let detailColor: Color = titleColor
+        // Offene Einladung: gestrichelter Rand in Kalenderfarbe, keine Fläche.
+        let isOpenInvitation = state != .past && occurrence.details.selfStatus == .needsAction
+        let fill: Color = state == .running ? color : (state == .past ? Theme.pastFill : (isOpenInvitation ? Color.clear : Theme.eventFill(color)))
         // Fokus-Tag größer (Vorlage: 13/11 statt 11/10).
         let detailFont: Font = compact || oneLine ? Theme.digits(.caption2) : .system(size: 11).monospacedDigit()
         let title = Text(occurrence.title)
@@ -1317,7 +1381,7 @@ struct EventBlockView: View {
                             .fixedSize()
                     }
                 }
-                .padding(.leading, 9)
+                .padding(.leading, 7)
                 .padding(.trailing, 6)
             } else {
                 VStack(alignment: .leading, spacing: 1) {
@@ -1355,7 +1419,7 @@ struct EventBlockView: View {
                         .padding(.top, 5)
                     }
                 }
-                .padding(.leading, 9)
+                .padding(.leading, 7)
                 .padding(.trailing, 6)
                 .padding(.vertical, 2)
             }
@@ -1366,11 +1430,13 @@ struct EventBlockView: View {
                     .foregroundStyle(titleColor)
             }
         }
-        .fontWidth(compact ? .condensed : .standard)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: oneLine ? .leading : .topLeading)
         .background(fill)
-        .overlay(alignment: .leading) {
-            Rectangle().fill(color.opacity(state == .past ? 0.4 : 1)).frame(width: 3)
+        .overlay {
+            if isOpenInvitation {
+                RoundedRectangle(cornerRadius: Theme.blockRadius, style: .continuous)
+                    .strokeBorder(color, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+            }
         }
         .clipShape(RoundedRectangle(cornerRadius: Theme.blockRadius, style: .continuous))
         // Vorbei hat keine Fläche; Tippen, Ziehen und Menü treffen trotzdem den ganzen Block.
@@ -1468,13 +1534,24 @@ struct DayHeaderCell: View {
                     + number.fontWeight(isToday ? .bold : .semibold)
                 #endif
             } else {
-                Text(QuickEntryPreview.weekdayShort[index]).foregroundStyle(Theme.text2)
-                    + Text(verbatim: " ")
-                    + number.fontWeight(isToday ? .bold : .regular)
+                // Heute: Zahl im dunklen Kreis (Spec 2026-12-24 §5).
+                HStack(spacing: 5) {
+                    Text(QuickEntryPreview.weekdayShort[index]).foregroundStyle(isToday ? Theme.text1 : Theme.text2)
+                    if isToday {
+                        Text(verbatim: "\(day.day)")
+                            .monospacedDigit()
+                            .fontWeight(.semibold)
+                            .foregroundStyle(Theme.onLight)
+                            .padding(.horizontal, 6)
+                            .frame(minWidth: 24, minHeight: 24)
+                            .background(Capsule().fill(Theme.light))
+                    } else {
+                        number.fontWeight(.semibold)
+                    }
+                }
             }
         }
         .font(isFocus ? .system(size: focusSize) : Self.textFont)
-        .fontWidth(isFocus ? .standard : .condensed)
         .lineLimit(1)
         .minimumScaleFactor(0.5)
         .padding(.horizontal, 8)
@@ -1521,7 +1598,6 @@ struct AllDayRow: View {
                     let isHighlighted: Bool = model.highlightedOccurrence?.id == bar.occurrence.id
                     Text(bar.occurrence.title)
                         .font(.caption2.weight(.medium))
-                        .fontWidth(.condensed)
                         .foregroundStyle(Theme.text1)
                         .lineLimit(1)
                         .padding(.leading, 6)

@@ -65,7 +65,7 @@ public enum QuickEntryConflicts {
         return result
     }
 
-    static func roundUpToHalfHour(_ date: Date, calendar cal: Calendar) -> Date {
+    public static func roundUpToHalfHour(_ date: Date, calendar cal: Calendar) -> Date {
         let c = cal.dateComponents([.minute, .second], from: date)
         let minute = c.minute ?? 0, second = c.second ?? 0
         let rest = minute % 30

@@ -15,9 +15,9 @@ enum Theme {
     // MARK: Farben
 
     /// Grund: Fenster und alle Tage außer heute.
-    static let shade = Color(light: 0xECEEE8, dark: 0x1B1D1B)
+    static let shade = Color(light: 0xFFFFFF, dark: 0x1B1D1B)
     /// Licht-Fläche: Spalte von heute.
-    static let lit = Color(light: 0xFFFFFF, dark: 0xF4E9C9, darkAlpha: 0.075)
+    static let lit = Color(light: 0xFBFAF6, dark: 0xF4E9C9, darkAlpha: 0.075)
     /// Licht: Zahl von heute, Hauptknopf, Auswahl.
     static let light = Color(light: 0x1B1D1A, dark: 0xF4E9C9)
     /// Schrift auf `light`.
@@ -30,6 +30,10 @@ enum Theme {
     static let sun = Color(light: 0xC58500, dark: 0xF0B840)
     /// Stundenlinien und Trennungen.
     static let line = Color(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.07, darkAlpha: 0.06)
+    /// Gestrichelter Rand der freien Zeiten (Spec 2026-12-24 §7).
+    static let gapLine = Color(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.2, darkAlpha: 0.18)
+    /// Fläche eines vergangenen Termins: grau, ohne Kalenderfarbe.
+    static let pastFill = Color(light: 0xF0F0EC, dark: 0xFFFFFF, darkAlpha: 0.05)
     /// Schrift auf einem laufenden Termin (volle Kalenderfarbe): dunkel
     /// `#141513` oder weiß, je nachdem, was nach WCAG mehr Kontrast hat.
     /// Unbekannte Farbe → dunkel, passend zur grauen Ersatzfarbe.
@@ -63,16 +67,27 @@ enum Theme {
     }
 
     /// Fläche eines kommenden Termins: Kalenderfarbe deckend auf `shade`
-    /// gemischt, dunkel 30 %, hell 20 % (wie `color-mix(in srgb …)` im Entwurf).
+    /// gemischt, dunkel 30 %, hell 16 % (Spec 2026-12-24 §7).
     static func eventFill(_ color: Color) -> Color {
         // Kalenderfarben sind feste Hex-Werte, also in jedem Modus gleich.
         let c = color.resolve(in: EnvironmentValues())
         let calendar = (Double(c.red), Double(c.green), Double(c.blue))
         return Color(dynamic: { isDark in
-            let base = rgb(isDark ? 0x1B1D1B : 0xECEEE8)
-            let amount = isDark ? 0.3 : 0.2
+            let base = rgb(isDark ? 0x1B1D1B : 0xFFFFFF)
+            let amount = isDark ? 0.3 : 0.16
             func mix(_ a: Double, _ b: Double) -> Double { amount * a + (1 - amount) * b }
             return (mix(calendar.0, base.0), mix(calendar.1, base.1), mix(calendar.2, base.2), 1)
+        })
+    }
+
+    /// Schrift auf einem kommenden Termin: hell die Kalenderfarbe, zu 55 % mit
+    /// Schwarz gemischt (über 7:1 auf der getönten Fläche), dunkel Text 1.
+    static func eventInk(_ color: Color) -> Color {
+        let c = color.resolve(in: EnvironmentValues())
+        let calendar = (Double(c.red), Double(c.green), Double(c.blue))
+        let text = rgb(0xECEBE4)
+        return Color(dynamic: { isDark in
+            isDark ? (text.0, text.1, text.2, 1) : (calendar.0 * 0.45, calendar.1 * 0.45, calendar.2 * 0.45, 1)
         })
     }
 

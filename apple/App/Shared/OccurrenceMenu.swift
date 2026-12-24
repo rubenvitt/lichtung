@@ -230,9 +230,16 @@ struct OccurrenceTap: ViewModifier {
 
     func body(content: Content) -> some View {
         #if os(macOS)
+        // Klick: markieren und Popover am Termin, Doppelklick: Editor (Spec 2026-12-24 §5).
         content
-            .onTapGesture(count: 2) { model.open(occurrence) }
-            .simultaneousGesture(TapGesture().onEnded { model.highlight(occurrence) })
+            .onTapGesture(count: 2) {
+                model.popoverOccurrenceId = nil
+                if model.canEdit(occurrence) { model.edit(occurrence) } else { model.open(occurrence) }
+            }
+            .simultaneousGesture(TapGesture().onEnded {
+                model.highlight(occurrence)
+                model.popoverOccurrenceId = occurrence.id
+            })
         #else
         content
             .onTapGesture { if opensDetail() { model.open(occurrence) } }

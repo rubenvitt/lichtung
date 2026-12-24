@@ -32,6 +32,16 @@ final class AppModel {
     }
     var selectedOccurrence: Occurrence?
     var calendarSelection: CalendarQuery.Selection = .visible
+    /// Nur auf diesem Gerät ausgeblendete Kalender (Häkchen in der Seitenleiste am Mac,
+    /// Spec 2026-12-24 §5). In den Einstellungen ausgeblendete fehlen ohnehin.
+    var locallyHiddenCalendars: Set<String> = Set(UserDefaults.standard.stringArray(forKey: AppModel.locallyHiddenKey) ?? []) {
+        didSet {
+            UserDefaults.standard.set(locallyHiddenCalendars.sorted(), forKey: Self.locallyHiddenKey)
+            refreshHighlight()
+        }
+    }
+    /// Termin, dessen Popover am Mac gerade offen ist (Spec 2026-12-24 §5).
+    var popoverOccurrenceId: String?
 
     // MARK: Tastatur und Kontextmenüs (LIC-24)
 
@@ -45,8 +55,6 @@ final class AppModel {
     /// Ob im Feld der Mac-Toolbar getippt wird (`CommandField`). Es holt sich
     /// den Fokus über AppKit, das sieht `calendarHasKeyboardFocus` nicht immer.
     var commandFieldEditing = false
-    /// Ob die rechte Spalte ins Mac-Fenster passt (für ⌃⌘I). Setzt `MacRootView`.
-    var inspectorFits = true
     /// Bitte an `MacRootView`, den Fokus ins Kalenderfeld zu holen (Zähler wie `searchFocusRequests`).
     var calendarFocusRequests = 0
     /// Zählt „Heute“ mit: Ist heute schon gewählt, ändert sich `selectedDay` nicht,
@@ -73,6 +81,16 @@ final class AppModel {
     }
 
     private static let mergeRulesKey = "mergeRules"
+    private static let locallyHiddenKey = "locallyHiddenCalendars"
+
+    /// Häkchen in der Seitenleiste.
+    func toggleLocalVisibility(of calendarId: String) {
+        if locallyHiddenCalendars.contains(calendarId) {
+            locallyHiddenCalendars.remove(calendarId)
+        } else {
+            locallyHiddenCalendars.insert(calendarId)
+        }
+    }
 
     private static func storedMergeRules() -> MergeRules {
         UserDefaults.standard.data(forKey: mergeRulesKey)
@@ -159,8 +177,10 @@ final class AppModel {
     /// Termine im Zeitraum, gleiche und Blocker nach `mergeRules` zusammengefasst.
     func mergedOccurrences(from start: LocalDate, days: Int) -> [MergedOccurrence] {
         let window = DateInterval(start: start.startDate(in: calendar), end: start.adding(days: days).startDate(in: calendar))
-        return OccurrenceMerge.merge(query.occurrences(in: window, selection: calendarSelection),
-                                     calendars: state.calendars, rules: mergeRules)
+        let hidden = locallyHiddenCalendars
+        let occurrences = query.occurrences(in: window, selection: calendarSelection)
+            .filter { !hidden.contains($0.calendarId) }
+        return OccurrenceMerge.merge(occurrences, calendars: state.calendars, rules: mergeRules)
     }
 
     /// Nur die angezeigten Termine (`shown`).
@@ -342,6 +362,22 @@ final class AppModel {
             .lasting(minutes: newEventMinutes)
     }
 
+    /// Editor mit dem Satz aus „Neuer Termin“ am iPhone (Spec 2026-12-24 §6.4):
+    /// Zeit, Titel, Ort und Kalender sind schon eingetragen.
+    func openEditor(from entry: QuickEntry) {
+        let calendarId = entry.calendarID ?? defaultCalendarId
+        var draft: EventDraft
+        if case let .timed(start, end) = entry.timing {
+            draft = EventDraft.new(spanning: DateInterval(start: start, end: end), calendarId: calendarId, deviceTimeZone: timeZone)
+        } else {
+            draft = EventDraft.new(on: selectedDay, now: Date(), calendarId: calendarId, deviceTimeZone: timeZone)
+                .lasting(minutes: newEventMinutes)
+        }
+        draft.title = entry.title
+        if let location = entry.location { draft.location = location }
+        editorDraft = draft
+    }
+
     /// Editor für ein Vorkommen öffnen (aus der Detailansicht: nach deren Schließen).
     func edit(_ occ: Occurrence) {
         let event = state.visibleEvents(deviceTimeZone: timeZone)[occ.eventId]
@@ -444,6 +480,7 @@ extension AppModel {
     /// (Ziel für Einfügen); am iPhone nicht, dort beginnt das Raster mit dem Tag.
     func tapEmptyArea(day: LocalDate) {
         highlightedOccurrence = nil
+        popoverOccurrenceId = nil
         #if os(macOS)
         if selectedDay != day { selectedDay = day }
         calendarFocusRequests += 1

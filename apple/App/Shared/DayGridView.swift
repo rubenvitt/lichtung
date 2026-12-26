@@ -80,6 +80,10 @@ struct DayGridView: View {
         let days = (0..<dayCount).map { start.adding(days: $0) }
         let occurrences = model.occurrences(from: start, days: dayCount)
         let timed = occurrences.filter { !Self.isAllDayRow($0) }
+        // Ausgeblendete Blocker bleiben belegt.
+        let busy = start.days(until: model.today) >= 0 && start.days(until: model.today) < dayCount
+            ? model.busyOccurrences(from: model.today, days: 1).filter { !Self.isAllDayRow($0) }
+            : []
         let bars = LaneLayout.bars(occurrences.filter(Self.isAllDayRow), days: days, calendar: model.calendar)
         // Zweite Zeitzone: links der erste Tag, abweichende Tage in ihrer Spalte (LIC-47).
         let zoneLabels: SecondaryZoneLabels? = model.secondaryTimeZone.map {
@@ -96,7 +100,7 @@ struct DayGridView: View {
                     AllDayRow(bars: bars, columns: dayCount, visibleLanes: visibleAllDayLanes, leadingInset: leadingWidth, widths: widths)
                 }
                 Divider()
-                grid(days, timed: timed, zoneLabels: zoneLabels, widths: widths, daysWidth: daysWidth)
+                grid(days, timed: timed, busy: busy, zoneLabels: zoneLabels, widths: widths, daysWidth: daysWidth)
             }
             // Nur wenn sich die Breiten ändern; Blättern in den gleichen Wochentag gleitet nicht.
             .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: widths)
@@ -104,7 +108,7 @@ struct DayGridView: View {
         .background(Theme.shade)
     }
 
-    private func grid(_ days: [LocalDate], timed: [Occurrence], zoneLabels: SecondaryZoneLabels?,
+    private func grid(_ days: [LocalDate], timed: [Occurrence], busy: [Occurrence], zoneLabels: SecondaryZoneLabels?,
                       widths: ColumnWidths, daysWidth: CGFloat) -> some View {
         ScrollView(.vertical) {
             HStack(alignment: .top, spacing: 0) {
@@ -121,7 +125,7 @@ struct DayGridView: View {
                         dayCount: dayCount,
                         layout: TimelineLayout.day(timed, day: day, calendar: model.calendar, maxColumns: maxColumns),
                         isFocus: focus,
-                        freeTime: day == model.today ? timed : nil,
+                        freeTime: day == model.today ? busy : nil,
                         widths: widths,
                         daysX: leadingWidth,
                         hourHeight: hourHeight,

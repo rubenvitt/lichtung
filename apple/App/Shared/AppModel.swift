@@ -183,8 +183,14 @@ final class AppModel {
         return OccurrenceMerge.merge(occurrences, calendars: state.calendars, rules: mergeRules)
     }
 
-    /// Nur die angezeigten Termine (`shown`).
+    /// Nur die angezeigten Termine (`shown`), ohne ausgeblendete Blocker.
     func occurrences(from start: LocalDate, days: Int) -> [Occurrence] {
+        mergedOccurrences(from: start, days: days).filter { !$0.isHidden }.map(\.shown)
+    }
+
+    /// Wie `occurrences`, aber mit ausgeblendeten Blockern: Grundlage für
+    /// freie Zeiten und Überschneidungen, damit Blocker belegt bleiben.
+    func busyOccurrences(from start: LocalDate, days: Int) -> [Occurrence] {
         mergedOccurrences(from: start, days: days).map(\.shown)
     }
 

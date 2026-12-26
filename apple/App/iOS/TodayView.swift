@@ -23,7 +23,7 @@ struct TodayView: View {
     private func content(now: Date) -> some View {
         let today = LocalDate(now, calendar: model.calendar)
         let occurrences = model.occurrences(from: today, days: 3)
-        let sections = TodayTimeline.sections(occurrences, now: now, calendar: model.calendar)
+        let sections = TodayTimeline.sections(occurrences, busy: model.busyOccurrences(from: today, days: 1), now: now, calendar: model.calendar)
         let next = TodayTimeline.next(occurrences, now: now, calendar: model.calendar)
         return ScrollViewReader { proxy in
             ScrollView {

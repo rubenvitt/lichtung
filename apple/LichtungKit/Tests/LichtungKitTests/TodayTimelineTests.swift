@@ -32,6 +32,13 @@ struct TodayTimelineTests {
         #expect(kinds(sections[1].rows) == ["kommt Retro"])
     }
 
+    @Test func hiddenBusyTimeShortensGapsWithoutARow() {
+        let occ = [L.timed("Sport", 23, 11, to: 11, 45)]
+        let blocker = L.timed("Blocker", 23, 18, to: 20)
+        let sections = TodayTimeline.sections(occ, busy: [blocker], now: at(23, 10, 29), calendar: L.cal)
+        #expect(kinds(sections[0].rows) == ["jetzt", "frei 31", "kommt Sport", "frei 375", "frei 120"])
+    }
+
     @Test func emptyFollowingDaysAreLeftOut() {
         let sections = TodayTimeline.sections([L.timed("Zahnarzt", 25, 14, to: 15)], now: at(23, 21, 50), calendar: L.cal)
         #expect(sections.map(\.date) == [L.day(23), L.day(25)])

@@ -166,4 +166,12 @@ struct ReminderTests {
         #expect(plan[0].eventId == "s")
         #expect(plan[0].body == "14:00–15:00")
     }
+
+    @Test("Ein ausgeblendeter Blocker ohne Termin zur selben Zeit erinnert nicht")
+    func loneHiddenBlockerIsSilent() {
+        let blocker = R.event("b", title: "Blocker", start: R.timed(9, 14), end: R.timed(9, 15), alarms: [.minutesBefore(10)], calendar: "cal_2")
+        #expect(R.plan([blocker]).count == 1)
+        #expect(R.plan([blocker], merge: .default).isEmpty)
+        #expect(R.plan([blocker], merge: MergeRules(hideLoneBlockers: false)).count == 1)
+    }
 }

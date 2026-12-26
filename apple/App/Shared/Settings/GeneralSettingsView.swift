@@ -126,11 +126,12 @@ struct GeneralSettingsView: View {
                     .focused($blockerTitlesFocused)
                     .onChange(of: blockerTitlesFocused) { if !blockerTitlesFocused { commitBlockerTitles() } }
                     .onDisappear(perform: commitBlockerTitles)
+                Toggle("Auch allein stehende Blocker ausblenden", isOn: $model.mergeRules.hideLoneBlockers)
             }
         } header: {
             Text("Zusammenfassen")
         } footer: {
-            Text("Ein Blocker wird nur ausgeblendet, wenn er zeitgleich mit einem anderen Termin liegt. Blocker, die Lichtung selbst anlegt (Einstellungen › Blocker), erkennt die App an ihrem Termin, die übrigen am Titel. Am Termin steht, in welchen Kalendern er noch eingetragen ist.")
+            Text("Ein Blocker verschwindet hinter einem Termin zur selben Zeit. Allein stehende Blocker blendet die App nur mit dem zweiten Schalter aus; sie zählen dann weiter als belegt, bei freien Zeiten und Überschneidungen. Blocker, die Lichtung selbst anlegt (Einstellungen › Blocker), erkennt die App an ihrem Termin, die übrigen am Titel. Am Termin steht, in welchen Kalendern er noch eingetragen ist.")
         }
     }
 

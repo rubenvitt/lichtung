@@ -77,7 +77,7 @@ private struct NextUpSummary: View {
                         .lineLimit(2)
                     Text(next.sentence)
                         .foregroundStyle(Theme.text2)
-                    if let after = gapAfter(next.occurrence, in: today) {
+                    if let after = gapAfter(next.occurrence, in: model.busyOccurrences(from: model.today, days: 1)) {
                         Text(after).foregroundStyle(Theme.text2)
                     }
                 }

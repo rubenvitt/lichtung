@@ -100,9 +100,13 @@ public enum ReminderPlanner {
     /// bleibende Erinnerung trägt Titel, Text und Kennungen des sichtbaren Termins.
     static func collapse(_ reminders: [PlannedReminder], occurrences: [Occurrence], query: CalendarQuery, rules: MergeRules, today: LocalDate, calendar cal: Calendar) -> [PlannedReminder] {
         guard rules != .off else { return reminders }
-        let groups = OccurrenceMerge.merge(occurrences, calendars: query.calendars, rules: rules).filter { !$0.others.isEmpty }
+        let merged = OccurrenceMerge.merge(occurrences, calendars: query.calendars, rules: rules)
+        // Ausgeblendete Blocker erinnern nicht.
+        let silent = Set(merged.filter(\.isHidden).flatMap { [$0.shown.id] + $0.others.map(\.id) })
+        let groups = merged.filter { !$0.isHidden && !$0.others.isEmpty }
         var shownOf: [String: Occurrence] = [:]
         for g in groups { for o in g.others { shownOf[o.id] = g.shown } }
+        let reminders = reminders.filter { !silent.contains($0.occurrenceId) }
         // Zeitpunkte, zu denen der sichtbare Termin selbst schon erinnert.
         var covered = Set(reminders.filter { shownOf[$0.occurrenceId] == nil }.map { "\($0.occurrenceId)|\($0.fireDate.timeIntervalSince1970)" })
         return reminders.compactMap { r in

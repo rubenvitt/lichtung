@@ -57,9 +57,37 @@ struct OccurrenceMergeTests {
         #expect(r[0].alsoInCalendarIds == ["work"])
     }
 
-    @Test func blockerWithoutPartnerStays() {
+    @Test func blockerWithoutPartnerIsHiddenButKept() {
         let r = M.merge([M.occ("a", "Sport", in: "private", from: 11, to: 12), M.occ("b", "Blockiert", in: "work")])
         #expect(r.count == 2)
+        #expect(r.first { $0.shown.eventId == "b" }?.isHidden == true)
+        #expect(r.first { $0.shown.eventId == "a" }?.isHidden == false)
+    }
+
+    @Test func blockerWithoutPartnerStaysVisibleWhenLoneSwitchIsOff() {
+        let rules = MergeRules(hideLoneBlockers: false)
+        let r = M.merge([M.occ("a", "Sport", in: "private", from: 11, to: 12), M.occ("b", "Blockiert", in: "work")], rules)
+        #expect(r.count == 2)
+        #expect(r.allSatisfy { !$0.isHidden })
+    }
+
+    @Test func titleBlockerIsADefaultBlockerTitle() {
+        let r = M.merge([M.occ("a", "Sport", in: "private"), M.occ("b", "Blocker", in: "work")])
+        #expect(r.count == 1)
+        #expect(r[0].shown.title == "Sport")
+    }
+
+    @Test func manyLoneBlockersInOneCalendarBecomeOneHidden() {
+        let r = M.merge((0..<20).map { M.occ("b\($0)", "Blocker", in: "work", from: 18, to: 20) })
+        #expect(r.count == 1)
+        #expect(r[0].isHidden)
+        #expect(r[0].others.count == 19)
+    }
+
+    @Test func loneBlockersAtDifferentTimesStaySeparate() {
+        let r = M.merge([M.occ("a", "Blocker", in: "work", from: 9, to: 10), M.occ("b", "Blocker", in: "work", from: 11, to: 12)])
+        #expect(r.count == 2)
+        #expect(r.allSatisfy { $0.isHidden })
     }
 
     @Test func blockerWithTwoPartnersGoesToOne() {
@@ -98,6 +126,7 @@ struct OccurrenceMergeTests {
         // Sein Termin ist nicht zu sehen (z. B. Kalender ausgeblendet).
         let r = M.merge([M.occ("a", "Sport", in: "private"), M.occ("c", "Blockiert", in: "work", blockerOf: "x")])
         #expect(r.count == 2)
+        #expect(r.first { $0.shown.eventId == "c" }?.isHidden == true)
     }
 
     @Test func linkedBlockerStaysWhenBlockersAreShown() {
@@ -109,6 +138,7 @@ struct OccurrenceMergeTests {
     @Test func pendingBlockerIsNotHidden() {
         let r = M.merge([M.occ("a", "Sport", in: "private"), M.occ("b", "Blockiert", in: "work", selfStatus: .needsAction)])
         #expect(r.count == 2)
+        #expect(r.allSatisfy { !$0.isHidden })
     }
 
     @Test func emptyBlockerTitleHidesNothing() {
@@ -120,7 +150,7 @@ struct OccurrenceMergeTests {
     @Test func rulesOffReturnsEverything() {
         let r = M.merge([M.occ("a", "Sport", in: "private"), M.occ("b", "Sport", in: "work"), M.occ("c", "Blockiert", in: "drk")], .off)
         #expect(r.count == 3)
-        #expect(r.allSatisfy { $0.others.isEmpty })
+        #expect(r.allSatisfy { $0.others.isEmpty && !$0.isHidden })
     }
 
     @Test func orderOfInputIsKept() {
@@ -131,5 +161,18 @@ struct OccurrenceMergeTests {
         ])
         // shown ist "d" (privat, schreibbar): Position 4, also hinter „Spät“.
         #expect(r.map(\.shown.eventId) == ["a", "c", "d"])
+    }
+
+    @Test func storedRulesWithoutLoneSwitchGetBlockerTitle() throws {
+        let old = #"{"mergeIdentical": true, "hideBlockers": true, "blockerTitles": ["Blockiert", "Privat"]}"#
+        let rules = try JSONDecoder().decode(MergeRules.self, from: Data(old.utf8))
+        #expect(rules.hideLoneBlockers)
+        #expect(rules.blockerTitles == ["Blockiert", "Privat", "Blocker"])
+    }
+
+    @Test func storedRulesRoundTrip() throws {
+        let rules = MergeRules(mergeIdentical: false, hideBlockers: true, blockerTitles: ["Belegt"], hideLoneBlockers: false)
+        let back = try JSONDecoder().decode(MergeRules.self, from: JSONEncoder().encode(rules))
+        #expect(back == rules)
     }
 }

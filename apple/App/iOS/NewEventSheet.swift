@@ -122,7 +122,7 @@ struct NewEventSheet: View {
     private func conflictSection(_ entry: QuickEntry, now: Date) -> some View {
         if case let .timed(start, end) = entry.timing {
             let day = LocalDate(start, calendar: model.calendar)
-            let occurrences = model.occurrences(from: day.adding(days: -1), days: 16)
+            let occurrences = model.busyOccurrences(from: day.adding(days: -1), days: 16)
             let result = QuickEntryConflicts.check(start: start, end: end, occurrences: occurrences, calendar: model.calendar, now: now)
             if let message = result.message {
                 VStack(alignment: .leading, spacing: 8) {

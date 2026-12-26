@@ -2,21 +2,48 @@ import Foundation
 
 /// Wann Termine in der Anzeige zu einem zusammenfallen (Spec §6).
 public struct MergeRules: Hashable, Sendable, Codable {
+    public static let defaultBlockerTitles = ["Blockiert", "Blocker"]
+
     /// Gleicher Beginn, gleiches Ende, gleicher Titel in verschiedenen Kalendern.
     public var mergeIdentical = true
     /// Blocker verschwinden hinter einem Termin zur selben Zeit: vom Server
     /// angelegte hinter ihrem Termin, andere nach ihrem Titel.
     public var hideBlockers = true
-    public var blockerTitles = ["Blockiert"]
+    public var blockerTitles = MergeRules.defaultBlockerTitles
+    /// Blocker ohne Termin zur selben Zeit ebenfalls ausblenden. Sie bleiben
+    /// belegt: freie Zeiten und Überschneidungen sehen sie weiter.
+    public var hideLoneBlockers = true
 
-    public init(mergeIdentical: Bool = true, hideBlockers: Bool = true, blockerTitles: [String] = ["Blockiert"]) {
+    public init(mergeIdentical: Bool = true, hideBlockers: Bool = true,
+                blockerTitles: [String] = MergeRules.defaultBlockerTitles, hideLoneBlockers: Bool = true) {
         self.mergeIdentical = mergeIdentical
         self.hideBlockers = hideBlockers
         self.blockerTitles = blockerTitles
+        self.hideLoneBlockers = hideLoneBlockers
+    }
+
+    private enum CodingKeys: String, CodingKey { case mergeIdentical, hideBlockers, blockerTitles, hideLoneBlockers }
+
+    /// Ältere gespeicherte Regeln kennen `hideLoneBlockers` noch nicht: Sie
+    /// bekommen den Schalter und den Titel „Blocker“ dazu.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mergeIdentical = try c.decodeIfPresent(Bool.self, forKey: .mergeIdentical) ?? true
+        hideBlockers = try c.decodeIfPresent(Bool.self, forKey: .hideBlockers) ?? true
+        var titles = try c.decodeIfPresent([String].self, forKey: .blockerTitles) ?? MergeRules.defaultBlockerTitles
+        if let lone = try c.decodeIfPresent(Bool.self, forKey: .hideLoneBlockers) {
+            hideLoneBlockers = lone
+        } else {
+            hideLoneBlockers = true
+            if !titles.contains(where: { $0.trimmingCharacters(in: .whitespaces).lowercased() == "blocker" }) {
+                titles.append("Blocker")
+            }
+        }
+        blockerTitles = titles
     }
 
     public static let `default` = MergeRules()
-    public static let off = MergeRules(mergeIdentical: false, hideBlockers: false, blockerTitles: [])
+    public static let off = MergeRules(mergeIdentical: false, hideBlockers: false, blockerTitles: [], hideLoneBlockers: false)
 }
 
 /// Ein angezeigter Termin samt den Terminen, die er verdeckt.
@@ -24,6 +51,9 @@ public struct MergedOccurrence: Hashable, Sendable, Identifiable {
     public var shown: Occurrence
     /// Zusammengefasste, in Kalenderreihenfolge.
     public var others: [Occurrence]
+    /// Ein Blocker ohne Termin zur selben Zeit, ausgeblendet nach
+    /// `MergeRules.hideLoneBlockers`. Er zählt weiter als belegt.
+    public var isHidden: Bool
     public var id: String { shown.id }
     /// Ohne Doppelte, ohne den Kalender von `shown`.
     public var alsoInCalendarIds: [String] {
@@ -31,9 +61,10 @@ public struct MergedOccurrence: Hashable, Sendable, Identifiable {
         return others.map(\.calendarId).filter { seen.insert($0).inserted }
     }
 
-    public init(shown: Occurrence, others: [Occurrence] = []) {
+    public init(shown: Occurrence, others: [Occurrence] = [], isHidden: Bool = false) {
         self.shown = shown
         self.others = others
+        self.isHidden = isHidden
     }
 }
 
@@ -53,6 +84,8 @@ public enum OccurrenceMerge {
 
         // Gruppen; Mitglieder jeweils nach Rangfolge, `shown` ist das erste.
         var groups: [[Occurrence]] = []
+        // Indizes in `groups` der ausgeblendeten Blocker ohne Partner.
+        var hidden: Set<Int> = []
         if rules.mergeIdentical {
             struct Key: Hashable { var start: Date, end: Date, allDay: Bool, title: String }
             var byKey: [Key: [Int]] = [:]
@@ -98,6 +131,14 @@ public enum OccurrenceMerge {
                 }
                 if let p = partner {
                     kept[p] += g
+                } else if rules.hideLoneBlockers && isBlocker(g) {
+                    // Gleichzeitige allein stehende Blocker fallen zu einem zusammen.
+                    if let i = hidden.first(where: { kept[$0][0].start == g[0].start && kept[$0][0].end == g[0].end }) {
+                        kept[i] += g
+                    } else {
+                        hidden.insert(kept.count)
+                        kept.append(g)
+                    }
                 } else {
                     kept.append(g)
                 }
@@ -108,8 +149,10 @@ public enum OccurrenceMerge {
         // Ausgabe in Eingabereihenfolge (Position von `shown`).
         let position = Dictionary(occurrences.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         return groups
-            .map { g in
-                MergedOccurrence(shown: g[0], others: g.dropFirst().sorted { calendarRank($0) < calendarRank($1) })
+            .enumerated()
+            .map { i, g in
+                MergedOccurrence(shown: g[0], others: g.dropFirst().sorted { calendarRank($0) < calendarRank($1) },
+                                 isHidden: hidden.contains(i))
             }
             .sorted { position[$0.shown.id, default: 0] < position[$1.shown.id, default: 0] }
     }

@@ -37,8 +37,9 @@ public struct NextUp: Hashable, Sendable {
 
 public enum TodayTimeline {
     /// Heute mit Lücken und Jetzt-Linie, danach die folgenden Tage (`days` insgesamt) ohne Lücken.
-    /// Leere Folgetage fehlen, heute ist immer dabei.
-    public static func sections(_ occurrences: [Occurrence], now: Date, calendar cal: Calendar, days: Int = 3) -> [TimelineSection] {
+    /// Leere Folgetage fehlen, heute ist immer dabei. `busy` belegt für die Lücken
+    /// zusätzlich Zeit, ohne angezeigt zu werden (ausgeblendete Blocker).
+    public static func sections(_ occurrences: [Occurrence], busy: [Occurrence] = [], now: Date, calendar cal: Calendar, days: Int = 3) -> [TimelineSection] {
         let today = LocalDate(now, calendar: cal)
         let shown = occurrences.filter { $0.details.status != .cancelled || $0.end > now }
         let agenda = AgendaBuilder.days(shown, from: today, days: days, today: today, calendar: cal)
@@ -55,7 +56,7 @@ public enum TodayTimeline {
             }
             if isToday {
                 timed.append((now, 0, .now(now)))
-                for gap in FreeTime.gaps(day.items.map(\.occurrence), on: day.date, now: now, calendar: cal) {
+                for gap in FreeTime.gaps(day.items.map(\.occurrence) + busy, on: day.date, now: now, calendar: cal) {
                     timed.append((gap.start, 2, .gap(gap)))
                 }
             }

@@ -65,12 +65,12 @@ struct PhoneCalendarView: View {
         switch mode {
         case .day:
             DayGridView(start: model.selectedDay, dayCount: 1, showsHeader: false)
-                .gesture(swipe(days: 1))
+                .pageMotion(.day(model.selectedDay, scope: 0)) { model.page(days: $0) }
         case .threeDays:
             DayGridView(start: model.selectedDay, dayCount: 3)
-                .gesture(swipe(days: 3))
+                .pageMotion(.day(model.selectedDay, scope: 1)) { model.page(days: $0 * 3) }
         case .month:
-            PhoneMonthView { mode = .day }
+            PhoneMonthView { withAnimation(.snappy) { mode = .day } }
         }
     }
 
@@ -84,14 +84,6 @@ struct PhoneCalendarView: View {
         case .month: return model.selectedDay.year == today.year && model.selectedDay.month == today.month
         }
     }
-
-    /// Nur ein klar waagerechter Wisch blättert; senkrecht scrollt (LIC-65).
-    private func swipe(days: Int) -> some Gesture {
-        DragGesture(minimumDistance: 40).onEnded { value in
-            guard let step = SwipeStep.horizontal(dx: value.translation.width, dy: value.translation.height) else { return }
-            model.page(days: step * days)
-        }
-    }
 }
 
 /// Kompakter Monat mit Farbpunkten, darunter die Termine des gewählten Tages.
@@ -100,6 +92,9 @@ struct PhoneMonthView: View {
     /// Doppeltipp auf einen Tag: in die Tagesansicht.
     let openDay: @MainActor () -> Void
 
+    @Namespace private var selection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         let selected = model.selectedDay
         let weeks = MonthGrid.weeks(year: selected.year, month: selected.month)
@@ -107,17 +102,20 @@ struct PhoneMonthView: View {
         let occurrences = model.occurrences(from: days[0], days: days.count)
         let agenda = AgendaBuilder.days(occurrences, from: selected, days: 1, today: model.today, calendar: model.calendar,
                                         includeEmpty: true)
+        let items = agenda.first?.items ?? []
         VStack(spacing: 0) {
-            Grid(horizontalSpacing: 0, verticalSpacing: 0) {
-                GridRow {
-                    ForEach(QuickEntryPreview.weekdayShort, id: \.self) { wd in
-                        Text(wd)
-                            .font(.caption)
-                            .foregroundStyle(Theme.text2)
-                            .frame(maxWidth: .infinity)
-                            .padding(.bottom, 4)
-                    }
+            HStack(spacing: 0) {
+                ForEach(QuickEntryPreview.weekdayShort, id: \.self) { wd in
+                    Text(wd)
+                        .font(.caption)
+                        .foregroundStyle(Theme.text2)
+                        .frame(maxWidth: .infinity)
                 }
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 4)
+            // Ziehen: Der Monat folgt dem Finger, nach oben oder links blättert vor.
+            Grid(horizontalSpacing: 0, verticalSpacing: 0) {
                 ForEach(weeks, id: \.first) { week in
                     GridRow {
                         ForEach(week, id: \.self) { day in
@@ -127,42 +125,49 @@ struct PhoneMonthView: View {
                 }
             }
             .padding(.horizontal, 8)
-            .gesture(DragGesture(minimumDistance: 40).onEnded { value in
-                guard let step = SwipeStep.vertical(dx: value.translation.width, dy: value.translation.height)
-                    ?? SwipeStep.horizontal(dx: value.translation.width, dy: value.translation.height) else { return }
+            .contentShape(Rectangle())
+            .pageMotion(.month(selected), axes: .both, nudgeAxis: .vertical, clips: true) { step in
                 model.selectedDay = LocalDate(year: selected.year, month: selected.month, day: 1).adding(months: step)
-            })
-            Divider().padding(.top, 6)
-            List {
-                Section(TodayView.dateLine(selected)) {
-                    let items = agenda.first?.items ?? []
+            }
+            Rectangle().fill(Theme.line).frame(height: 0.5)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(TodayView.dateLine(selected))
+                        .font(.headline)
+                        .foregroundStyle(Theme.text1)
+                        .padding(.top, 14)
+                        .padding(.bottom, 6)
+                        .accessibilityAddTraits(.isHeader)
                     if items.isEmpty {
-                        Text("Nichts geplant").foregroundStyle(Theme.text2)
+                        Text("Nichts geplant")
+                            .foregroundStyle(Theme.text2)
+                            .padding(.vertical, 8)
                     }
                     ForEach(items) { item in
-                        Button { model.open(item.occurrence) } label: {
-                            HStack(spacing: 12) {
-                                Text(item.timeText.components(separatedBy: "–").first ?? item.timeText)
-                                    .font(Theme.digits(.subheadline))
-                                    .foregroundStyle(Theme.text2)
-                                    .frame(width: 64, alignment: .leading)
-                                CalendarDot(color: model.color(for: item.occurrence.calendarId), size: 10)
-                                Text(item.occurrence.title)
-                                    .foregroundStyle(Theme.text1)
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
-                                if item.occurrence.details.selfStatus == .needsAction {
-                                    Text("Einladung").font(.caption).foregroundStyle(Theme.text2)
-                                }
-                            }
+                        if DayGridView.isAllDayRow(item.occurrence) {
+                            AllDayLine(item: item)
+                        } else {
+                            EventLine(item: item, isPast: item.occurrence.end < Date(), showsJoin: false, now: Date())
                         }
-                        .buttonStyle(.plain)
-                        .contextMenu { OccurrenceMenu(occurrence: item.occurrence) }
                     }
                 }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 24)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // Anderer Tag: die Liste blendet weich über.
+                .id(selected)
+                .transition(.opacity.combined(with: .offset(y: 6)))
             }
-            .listStyle(.plain)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: selected)
         }
+        .background(Theme.shade)
+    }
+
+    /// Ring des gewählten Tags; gleitet beim Tippen zum neuen Tag.
+    private var selectionRing: some View {
+        Circle()
+            .strokeBorder(Theme.text1, lineWidth: 1.5)
+            .matchedGeometryEffect(id: "selection", in: selection)
     }
 
     private func dayCell(_ day: LocalDate, inMonth: Bool, occurrences: [Occurrence]) -> some View {
@@ -177,8 +182,9 @@ struct PhoneMonthView: View {
                 .background {
                     if isToday {
                         Circle().fill(Theme.light)
-                    } else if isSelected {
-                        Circle().strokeBorder(Theme.text1, lineWidth: 1.5)
+                    }
+                    if isSelected && !isToday {
+                        selectionRing
                     }
                 }
             HStack(spacing: 2) {
@@ -194,7 +200,9 @@ struct PhoneMonthView: View {
             model.focus(day)
             openDay()
         }
-        .onTapGesture { model.focus(day) }
+        .onTapGesture {
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) { model.focus(day) }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(TodayView.dateLine(day)), \(ticker.calendarIds.isEmpty ? "keine Termine" : "mit Terminen")")
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)

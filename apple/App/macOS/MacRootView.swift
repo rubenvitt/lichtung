@@ -19,6 +19,7 @@ import UniformTypeIdentifiers
 /// der Stunde (56–120 pt, gemerkt).
 struct MacRootView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @AppStorage("hourHeight") private var hourHeight = Double(DayGridView.minimumHourHeight)
     /// Stundenhöhe zu Beginn des Aufziehens; die Vergrößerung zählt ab dort.
@@ -170,14 +171,30 @@ struct MacRootView: View {
         model.selectedDay.adding(days: -(model.selectedDay.weekday.rawValue - 1))
     }
 
-    @ViewBuilder
     private var detail: some View {
         let d = model.selectedDay
+        return Group {
+            switch model.viewMode {
+            case .day: DayGridView(start: d, dayCount: 1, hourHeight: CGFloat(pinchHeight ?? storedHourHeight)).simultaneousGesture(pinch)
+            case .week: DayGridView(start: weekStart, dayCount: 7, hourHeight: CGFloat(pinchHeight ?? storedHourHeight)).simultaneousGesture(pinch)
+            case .month: MonthView(year: d.year, month: d.month)
+            case .year: YearView(year: d.year)
+            }
+        }
+        // Blättern (Pfeile, Trackpad, Mini-Monat) gleitet aus der Richtung herein,
+        // ein Wechsel der Ansicht blendet über.
+        .pageMotion(pageKey)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: model.viewMode)
+    }
+
+    /// Die angezeigte Seite: Tag, Woche ab Montag, Monat oder Jahr.
+    private var pageKey: PageKey {
+        let d = model.selectedDay
         switch model.viewMode {
-        case .day: DayGridView(start: d, dayCount: 1, hourHeight: CGFloat(pinchHeight ?? storedHourHeight)).simultaneousGesture(pinch)
-        case .week: DayGridView(start: weekStart, dayCount: 7, hourHeight: CGFloat(pinchHeight ?? storedHourHeight)).simultaneousGesture(pinch)
-        case .month: MonthView(year: d.year, month: d.month)
-        case .year: YearView(year: d.year)
+        case .day: return .day(d, scope: 0)
+        case .week: return .day(weekStart, scope: 1)
+        case .month: return .month(d, scope: 2)
+        case .year: return PageKey(scope: 3, index: d.year)
         }
     }
 

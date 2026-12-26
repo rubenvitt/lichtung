@@ -127,7 +127,7 @@ private struct NextUpPanel: View {
 }
 
 /// Ganztägiger Termin oben im Tag.
-private struct AllDayLine: View {
+struct AllDayLine: View {
     @Environment(AppModel.self) private var model
     let item: AgendaItem
 
@@ -145,8 +145,10 @@ private struct AllDayLine: View {
                 Text(occ.title)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Theme.eventInk(color))
-                    .lineLimit(1)
+                    // Lange Titel brechen um, statt abgeschnitten zu werden.
+                    .lineLimit(2)
                     .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
                     .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.eventFill(color)))
             }
@@ -158,7 +160,7 @@ private struct AllDayLine: View {
 }
 
 /// Zeile eines Termins: Uhrzeit (Ende klein darunter), Farbpunkt, Titel, Kalender oder Ort.
-private struct EventLine: View {
+struct EventLine: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     let item: AgendaItem

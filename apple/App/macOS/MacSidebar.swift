@@ -11,6 +11,7 @@ struct MacSidebar: View {
         List {
             Section {
                 MiniMonthView(year: d.year, month: d.month)
+                    .pageMotion(.month(d), nudgeAxis: .vertical, clips: true)
                     .padding(.vertical, 4)
             }
             Section("Als Nächstes") {

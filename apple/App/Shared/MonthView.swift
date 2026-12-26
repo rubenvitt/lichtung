@@ -174,6 +174,7 @@ struct MiniDayCell: View {
                 .frame(width: 3, height: 3)
                 .opacity(events > 0 && inMonth ? 1 : 0)
         }
+        .animation(.snappy(duration: 0.2), value: selected)
         .contentShape(Rectangle())
         .onTapGesture { model.focus(day) }
         .accessibilityLabel(isToday ? "Heute, \(day.day). \(events) Termine" : "\(day.day). \(events) Termine")

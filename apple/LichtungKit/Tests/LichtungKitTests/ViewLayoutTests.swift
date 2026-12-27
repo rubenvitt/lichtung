@@ -74,6 +74,38 @@ struct AgendaTests {
         #expect(days.first?.heading == "Di 3. Nov.")
     }
 
+    @Test func occurrencesAtWindowEdges() {
+        // Begann vor dem Ausschnitt, endet um Mitternacht, ohne Dauer, ganz außerhalb.
+        let occ = [
+            L.timed("Reise", 21, 18, to: 12, endDay: 24), L.timed("Feier", 24, 20, to: 0, endDay: 25),
+            L.timed("Erinnerung", 25, 9, to: 9), L.timed("Früher", 20, 9, to: 10), L.timed("Später", 26, 9, to: 10),
+        ]
+        let days = AgendaBuilder.days(occ, from: today, days: 3, today: today, calendar: L.cal)
+        #expect(days.map(\.date.day) == [23, 24, 25])
+        #expect(days[0].items.map(\.occurrence.title) == ["Reise"])
+        #expect(days[1].items.map(\.timeText) == ["bis 12:00", "20:00–00:00"])
+        #expect(days[2].items.map(\.timeText) == ["09:00"])
+    }
+
+    @Test func windowGrowsUntilItFindsEvents() {
+        let window = AgendaWindow(around: today)
+        #expect(window.start == today.adding(days: -60))
+        #expect(window.end == today.adding(days: 120))
+        #expect(window.contains(today) && !window.contains(window.end))
+        // Termine erst drei Schritte zurück: Die Liste wächst bis dorthin.
+        let target = window.start.adding(days: -200)
+        var asked: [DaySpan] = []
+        let past = window.grown(.past, step: 90) { span in asked.append(span); return span.contains(target) }
+        #expect(!past.exhausted)
+        #expect(past.window.start == window.start.adding(days: -270))
+        #expect(past.window.end == window.end)
+        #expect(asked.map(\.start) == [-90, -180, -270].map { window.start.adding(days: $0) })
+        // Nach vorn ohne Termine: nach `maxSteps` ist Schluss.
+        let future = window.grown(.future, step: 30, maxSteps: 3) { _ in false }
+        #expect(future.exhausted)
+        #expect(future.window.end == window.end.adding(days: 90))
+    }
+
     @Test func sentenceForTheRightColumn() {
         // Heute ist Fr 23. Okt.; in den nächsten sechs Tagen reicht der Wochentag.
         #expect(AgendaBuilder.sentence(L.timed("A", 23, 13, to: 15), today: today, calendar: L.cal) == "Freitag, 13:00 bis 15:00")

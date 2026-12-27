@@ -9,8 +9,8 @@ struct CalendarViewModeTests {
     typealias L = LayoutFixtures
 
     @Test func shortcutsAndLabels() {
-        #expect(CalendarViewMode.allCases.map(\.shortcutDigit) == ["1", "2", "3", "4"])
-        #expect(CalendarViewMode.allCases.map(\.label) == ["Tag", "Woche", "Monat", "Jahr"])
+        #expect(CalendarViewMode.allCases.map(\.shortcutDigit) == ["1", "2", "3", "4", "5"])
+        #expect(CalendarViewMode.allCases.map(\.label) == ["Tag", "Woche", "Monat", "Jahr", "Liste"])
     }
 
     @Test func stepsByViewUnit() {
@@ -88,8 +88,8 @@ struct DaySelectionTests {
     }
 
     @Test func stepTitles() {
-        #expect(CalendarViewMode.allCases.map { $0.stepTitle(forward: true) } == ["Nächster Tag", "Nächste Woche", "Nächster Monat", "Nächstes Jahr"])
-        #expect(CalendarViewMode.allCases.map { $0.stepTitle(forward: false) } == ["Vorheriger Tag", "Vorherige Woche", "Vorheriger Monat", "Vorheriges Jahr"])
+        #expect(CalendarViewMode.allCases.map { $0.stepTitle(forward: true) } == ["Nächster Tag", "Nächste Woche", "Nächster Monat", "Nächstes Jahr", "Nächste Woche"])
+        #expect(CalendarViewMode.allCases.map { $0.stepTitle(forward: false) } == ["Vorheriger Tag", "Vorherige Woche", "Vorheriger Monat", "Vorheriges Jahr", "Vorherige Woche"])
     }
 
     let week = [

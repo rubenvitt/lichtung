@@ -129,7 +129,7 @@ struct MacRootView: View {
         // Ohne die Licht-Tönung der App: Das System schreibt auf die gewählte
         // Fläche weiß, auf `light` im dunklen Modus wäre das unlesbar.
         .tint(nil)
-        .help("Ansicht (⌘1–⌘4)")
+        .help("Ansicht (⌘1–⌘5)")
     }
 
     /// „November 2026, KW 46“, schmal „November KW 46“; Klick zeigt den Mini-Monat.
@@ -179,6 +179,7 @@ struct MacRootView: View {
             case .week: DayGridView(start: weekStart, dayCount: 7, hourHeight: CGFloat(pinchHeight ?? storedHourHeight)).simultaneousGesture(pinch)
             case .month: MonthView(year: d.year, month: d.month)
             case .year: YearView(year: d.year)
+            case .list: AgendaView()
             }
         }
         // Blättern (Pfeile, Trackpad, Mini-Monat) gleitet aus der Richtung herein,
@@ -187,7 +188,7 @@ struct MacRootView: View {
         .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: model.viewMode)
     }
 
-    /// Die angezeigte Seite: Tag, Woche ab Montag, Monat oder Jahr.
+    /// Die angezeigte Seite: Tag, Woche ab Montag, Monat, Jahr oder Liste.
     private var pageKey: PageKey {
         let d = model.selectedDay
         switch model.viewMode {
@@ -195,6 +196,8 @@ struct MacRootView: View {
         case .week: return .day(weekStart, scope: 1)
         case .month: return .month(d, scope: 2)
         case .year: return PageKey(scope: 3, index: d.year)
+        // Die Liste scrollt selbst zum Tag, die Seite bleibt.
+        case .list: return PageKey(scope: 4, index: 0)
         }
     }
 
@@ -366,7 +369,7 @@ struct LichtungCommands: Commands {
             Button("Aktualisieren") { Task { await model.refresh() } }
                 .keyboardShortcut("r", modifiers: .command)
         }
-        // Ansicht wechseln: ⌘1 Tag, ⌘2 Woche, ⌘3 Monat, ⌘4 Jahr (Menü „Darstellung“).
+        // Ansicht wechseln: ⌘1 Tag, ⌘2 Woche, ⌘3 Monat, ⌘4 Jahr, ⌘5 Liste (Menü „Darstellung“).
         // Dazu ⌘← und ⌘→ (LIC-50).
         CommandGroup(before: .toolbar) {
             ViewModeMenuItems(model: model, calendarFocused: calendarKeyboardFocus == true)
@@ -379,7 +382,7 @@ struct LichtungCommands: Commands {
     }
 }
 
-/// Einträge für ⌘1–⌘4 sowie ⌘← und ⌘→ (LIC-50). Als eigene Ansicht, damit
+/// Einträge für ⌘1–⌘5 sowie ⌘← und ⌘→ (LIC-50). Als eigene Ansicht, damit
 /// sie dem Modell folgen.
 struct ViewModeMenuItems: View {
     let model: AppModel

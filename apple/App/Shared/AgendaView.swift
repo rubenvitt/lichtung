@@ -1,73 +1,169 @@
 import LichtungKit
 import SwiftUI
 
-/// Ansicht A: Termine als Liste; der Wochenstreifen steht darüber im Kopf (`PhoneRootView`).
+/// Endlose Terminliste: Sie öffnet bei heute, nach oben liegen die vergangenen
+/// Tage, nach unten die kommenden. Am Rand wächst der Ausschnitt nach
+/// (`AgendaWindow.grown`), beim Zurückscrollen bleibt die Stelle stehen,
+/// weil die Scroll-Position am obersten Tag hängt. Der ausgewählte Tag folgt
+/// dem obersten sichtbaren Tag (Titel, „Heute“-Knopf); springt er von außen
+/// (Heute, ⌘←/⌘→, Mini-Monat), springt die Liste mit.
 struct AgendaView: View {
     @Environment(AppModel.self) private var model
-    /// Wie viele Tage die Liste ab dem ausgewählten Tag zeigt.
-    var days = 60
-    /// Wie viele Tage vor dem ausgewählten Tag beim Hochscrollen zu sehen sind.
-    /// Die Liste öffnet trotzdem beim ausgewählten Tag.
-    var pastDays = 30
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var window: AgendaWindow?
+    /// Oberster sichtbarer Tag; gesetzt scrollt die Liste dorthin.
+    @State private var position: LocalDate?
+    /// Leerer Tag, der als Sprungziel trotzdem in der Liste steht.
+    @State private var target: LocalDate?
+    /// Ränder, hinter denen auch nach langem Suchen nichts mehr kam.
+    @State private var exhausted: Set<AgendaWindow.Edge> = []
+    /// Erst nach dem Sprung zu heute laden die Ränder nach und folgt die Auswahl.
+    @State private var ready = false
 
     var body: some View {
-        let selected = model.selectedDay
-        let start = selected.adding(days: -pastDays)
-        let count = pastDays + days
-        let occurrences = model.occurrences(from: start, days: count)
-        let sections = AgendaBuilder.days(
-            occurrences, from: start, days: count, today: model.today, calendar: model.calendar, anchor: selected
-        )
-        ScrollViewReader { proxy in
-            List {
-                ForEach(sections) { section in
-                    Section {
-                        if section.items.isEmpty {
-                            Label("Nichts geplant", systemImage: "leaf")
-                                .font(.callout)
-                                .foregroundStyle(Theme.text2)
-                                .listRowBackground(Theme.shade)
-                                .listRowSeparator(.hidden)
-                        }
-                        ForEach(section.items) { item in
-                            AgendaRow(item: item)
-                                .contentShape(Rectangle())
-                                .modifier(OccurrenceTap(occurrence: item.occurrence)) // LIC-24
-                                .contextMenu { OccurrenceMenu(occurrence: item.occurrence) }
-                                .listRowBackground(rowBackground(item.occurrence))
-                                .listRowSeparator(.hidden)
-                        }
-                    } header: {
-                        AgendaSectionHeader(section: section)
-                    }
-                    .id(section.date)
-                }
+        ScrollView {
+            if let window {
+                AgendaDays(window: window, anchor: target, exhausted: exhausted, reachEdge: grow)
             }
-            .listStyle(.plain)
-            // Grund wie Kopf und Leiste (Spec §4), nicht das Weiß bzw. Schwarz des Systems.
-            .scrollContentBackground(.hidden)
-            .background(Theme.shade)
-            // Oben steht der ausgewählte Tag, vergangene Tage liegen darüber.
-            .onAppear { scrollToSelected(proxy) }
-            // Der erste Stand kommt oft erst nach dem Erscheinen; ohne erneuten Sprung
-            // blieben die davor eingefügten Tage oben stehen.
-            .onChange(of: occurrences.isEmpty) { scrollToSelected(proxy) }
-            .onChange(of: model.selectedDay) { scrollToSelected(proxy) }
-            .onChange(of: model.todayRequests) { scrollToSelected(proxy) }
+        }
+        .scrollPosition(id: $position, anchor: .top)
+        // Grund wie Kopf und Leiste (Spec §4), nicht das Weiß bzw. Schwarz des Systems.
+        .background(Theme.shade)
+        .onAppear(perform: start)
+        .onChange(of: position) { _, day in
+            guard ready, let day, day != model.selectedDay else { return }
+            model.selectedDay = day
+        }
+        .onChange(of: model.selectedDay) { _, day in
+            if day != position { jump(to: day) }
+        }
+        .onChange(of: model.todayRequests) { jump(to: model.today) }
+    }
+
+    /// Öffnet bei heute, mit frischem Ausschnitt.
+    private func start() {
+        let today = model.today
+        ready = false
+        exhausted = []
+        target = nil
+        window = AgendaWindow(around: today)
+        if model.selectedDay != today { model.focus(today) }
+        position = today
+        // Ein Durchlauf später steht die Liste; dann den Sprung festhalten.
+        DispatchQueue.main.async {
+            position = today
+            DispatchQueue.main.async { ready = true }
         }
     }
 
-    /// Springt zum ausgewählten Tag, sobald die Liste mit dem neuen Ausschnitt steht.
-    private func scrollToSelected(_ proxy: ScrollViewProxy) {
-        let day = model.selectedDay
-        DispatchQueue.main.async {
-            proxy.scrollTo(day, anchor: .top)
+    private func jump(to day: LocalDate) {
+        guard let current = window else { return }
+        let near = position.map { abs($0.days(until: day)) <= 31 } ?? false
+        if !current.contains(day) {
+            window = AgendaWindow(around: day)
+            exhausted = []
         }
+        target = day
+        DispatchQueue.main.async {
+            if near && !reduceMotion {
+                withAnimation(.snappy) { position = day }
+            } else {
+                position = day
+            }
+        }
+    }
+
+    /// Am Rand angekommen: Ausschnitt verlängern, bis wieder Termine kommen.
+    private func grow(_ edge: AgendaWindow.Edge) {
+        guard ready, let current = window, !exhausted.contains(edge) else { return }
+        let result = current.grown(edge) { span in
+            !model.occurrences(from: span.start, days: span.count).isEmpty
+        }
+        window = result.window
+        // Ohne Stand (erster Start) ist leer kein Ende.
+        if result.exhausted && !model.state.events.isEmpty { exhausted.insert(edge) }
+    }
+}
+
+/// Die Tage des Ausschnitts. Eigene Ansicht, damit Scrollen (Position,
+/// ausgewählter Tag) die Liste nicht neu rechnet.
+private struct AgendaDays: View {
+    @Environment(AppModel.self) private var model
+    let window: AgendaWindow
+    let anchor: LocalDate?
+    let exhausted: Set<AgendaWindow.Edge>
+    let reachEdge: @MainActor (AgendaWindow.Edge) -> Void
+
+    var body: some View {
+        let occurrences = model.occurrences(from: window.start, days: window.dayCount)
+        let sections = AgendaBuilder.days(
+            occurrences, from: window.start, days: window.dayCount, today: model.today, calendar: model.calendar, anchor: anchor
+        )
+        VStack(spacing: 0) {
+            edge(.past)
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(sections) { section in
+                    AgendaDaySection(section: section)
+                }
+            }
+            .scrollTargetLayout()
+            edge(.future)
+        }
+    }
+
+    /// Rand der Liste: sichtbar geworden, lädt er nach; ist dort nichts mehr, steht es da.
+    @ViewBuilder
+    private func edge(_ edge: AgendaWindow.Edge) -> some View {
+        if exhausted.contains(edge) {
+            Text(edge == .past ? "Davor keine Termine" : "Danach keine Termine")
+                .font(.footnote)
+                .foregroundStyle(Theme.text2)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+        } else {
+            Color.clear
+                .frame(height: 1)
+                .onScrollVisibilityChange(threshold: 0.01) { visible in
+                    if visible { reachEdge(edge) }
+                }
+        }
+    }
+}
+
+/// Ein Tag der Liste: Kopf, darunter seine Termine.
+private struct AgendaDaySection: View {
+    @Environment(AppModel.self) private var model
+    let section: AgendaDay
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            AgendaSectionHeader(section: section)
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+            if section.items.isEmpty {
+                Label("Nichts geplant", systemImage: "leaf")
+                    .font(.callout)
+                    .foregroundStyle(Theme.text2)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 8)
+            }
+            ForEach(section.items) { item in
+                AgendaRow(item: item)
+                    .contentShape(Rectangle())
+                    .modifier(OccurrenceTap(occurrence: item.occurrence)) // LIC-24
+                    .contextMenu { OccurrenceMenu(occurrence: item.occurrence) }
+                    .background(rowBackground(item.occurrence))
+                    .padding(.horizontal, 8)
+            }
+        }
+        .padding(.bottom, 6)
     }
 
     /// Markierter Termin (Mac, LIC-24) hinterlegt; sonst der Grund.
-    private func rowBackground(_ occ: Occurrence) -> Color {
-        model.highlightedOccurrence?.id == occ.id ? Theme.light.opacity(0.12) : Theme.shade
+    private func rowBackground(_ occ: Occurrence) -> some View {
+        RoundedRectangle(cornerRadius: Theme.buttonRadius, style: .continuous)
+            .fill(model.highlightedOccurrence?.id == occ.id ? Theme.light.opacity(0.12) : Color.clear)
     }
 }
 

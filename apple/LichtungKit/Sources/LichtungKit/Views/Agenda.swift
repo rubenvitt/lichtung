@@ -35,18 +35,30 @@ public enum AgendaBuilder {
         _ occurrences: [Occurrence], from start: LocalDate, days count: Int,
         today: LocalDate, calendar cal: Calendar, includeEmpty: Bool = false, anchor: LocalDate? = nil
     ) -> [AgendaDay] {
-        var result: [AgendaDay] = []
-        for offset in 0..<max(0, count) {
-            let day = start.adding(days: offset)
-            let dayStart = day.startDate(in: cal)
-            let dayEnd = day.adding(days: 1).startDate(in: cal)
-            var items: [AgendaItem] = []
-            for o in occurrences {
-                // Termine ohne Dauer zählen an ihrem Beginn.
-                let touches = o.start < dayEnd && (o.end > dayStart || (o.end <= o.start && o.start >= dayStart))
-                guard touches else { continue }
-                items.append(item(o, dayStart: dayStart, dayEnd: dayEnd, cal: cal))
+        let n = max(0, count)
+        // Ein Durchlauf über die Vorkommen statt einer je Tag: Die endlose
+        // Liste rechnet über Monate, da wäre Tage × Vorkommen zu teuer.
+        var buckets = [[AgendaItem]](repeating: [], count: n)
+        let windowStart = start.startDate(in: cal)
+        let windowEnd = start.adding(days: n).startDate(in: cal)
+        for o in occurrences {
+            // Termine ohne Dauer zählen an ihrem Beginn.
+            let instant = o.end <= o.start
+            guard o.start < windowEnd, instant ? o.start >= windowStart : o.end > windowStart else { continue }
+            let first = o.start < windowStart ? 0 : start.days(until: LocalDate(o.start, calendar: cal))
+            // Letzter berührter Tag: der des Beginns oder der des letzten Augenblicks vor dem Ende.
+            let lastDay = instant ? LocalDate(o.start, calendar: cal) : LocalDate(o.end.addingTimeInterval(-0.001), calendar: cal)
+            let last = min(n - 1, start.days(until: lastDay))
+            guard first <= last else { continue }
+            for offset in first...last {
+                let day = start.adding(days: offset)
+                buckets[offset].append(item(o, dayStart: day.startDate(in: cal), dayEnd: day.adding(days: 1).startDate(in: cal), cal: cal))
             }
+        }
+        var result: [AgendaDay] = []
+        for offset in 0..<n {
+            let day = start.adding(days: offset)
+            var items = buckets[offset]
             items.sort { a, b in
                 let aAll = a.occurrence.isAllDay || a.span == .middle
                 let bAll = b.occurrence.isAllDay || b.span == .middle
@@ -155,6 +167,57 @@ public enum AgendaBuilder {
             let year = day.year == today.year ? "" : " \(day.year)"
             return "\(short) \(month)\(year)"
         }
+    }
+}
+
+/// Ausschnitt der endlosen Terminliste: Tage von `start` bis vor `end`.
+/// Die Liste beginnt um heute und wächst beim Scrollen in beide Richtungen.
+public struct AgendaWindow: Hashable, Sendable {
+    public enum Edge: Hashable, Sendable { case past, future }
+
+    public var start: LocalDate
+    /// Erster Tag nach dem Ausschnitt.
+    public var end: LocalDate
+
+    public init(start: LocalDate, end: LocalDate) {
+        self.start = start
+        self.end = max(start, end)
+    }
+
+    /// Erster Ausschnitt um `day`: zwei Monate davor, vier danach.
+    public init(around day: LocalDate, past: Int = 60, future: Int = 120) {
+        self.init(start: day.adding(days: -past), end: day.adding(days: future))
+    }
+
+    public var dayCount: Int { start.days(until: end) }
+
+    public func contains(_ day: LocalDate) -> Bool { start <= day && day < end }
+
+    /// Um `days` Tage zur Kante hin verlängert.
+    public func extended(_ edge: Edge, by days: Int) -> AgendaWindow {
+        switch edge {
+        case .past: AgendaWindow(start: start.adding(days: -days), end: end)
+        case .future: AgendaWindow(start: start, end: end.adding(days: days))
+        }
+    }
+
+    /// Verlängert zur Kante hin in Schritten von `step` Tagen, bis ein neuer
+    /// Schritt Termine hat (`hasEvents`), höchstens `maxSteps` Mal. So bleibt die
+    /// Liste auch in leeren Zeiten nicht am Rand stehen. `exhausted`: In allen
+    /// Schritten lag nichts, weiter zu suchen lohnt nicht.
+    public func grown(
+        _ edge: Edge, step: Int = 90, maxSteps: Int = 8, hasEvents: (DaySpan) -> Bool
+    ) -> (window: AgendaWindow, exhausted: Bool) {
+        var window = self
+        for _ in 0..<max(1, maxSteps) {
+            let chunk = switch edge {
+            case .past: DaySpan(start: window.start.adding(days: -step), count: step)
+            case .future: DaySpan(start: window.end, count: step)
+            }
+            window = window.extended(edge, by: step)
+            if hasEvents(chunk) { return (window, false) }
+        }
+        return (window, true)
     }
 }
 

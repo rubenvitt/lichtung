@@ -45,7 +45,7 @@ final class AppModel {
 
     // MARK: Tastatur und Kontextmenüs (LIC-24)
 
-    /// Ansicht im Mac-Hauptfenster; ⌘1–⌘4 im Menü „Darstellung“.
+    /// Ansicht im Mac-Hauptfenster; ⌘1–⌘5 im Menü „Darstellung“.
     var viewMode: CalendarViewMode = .week
     /// Markierter Termin (Mac): Klick, Tab, Pfeile. Getrennt von
     /// `selectedOccurrence`, das das Detail-Blatt öffnet.

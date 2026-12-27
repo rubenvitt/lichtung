@@ -1,9 +1,9 @@
 import Foundation
 
-/// Ansicht im Mac-Hauptfenster (Spec §5, C): Tag, Woche, Monat, Jahr.
-/// Umschalten mit ⌘1–⌘4 (LIC-24).
+/// Ansicht im Mac-Hauptfenster (Spec §5, C): Tag, Woche, Monat, Jahr und die
+/// endlose Liste ab heute. Umschalten mit ⌘1–⌘5 (LIC-24).
 public enum CalendarViewMode: String, CaseIterable, Identifiable, Hashable, Sendable {
-    case day, week, month, year
+    case day, week, month, year, list
 
     public var id: String { rawValue }
 
@@ -13,33 +13,36 @@ public enum CalendarViewMode: String, CaseIterable, Identifiable, Hashable, Send
         case .week: "Woche"
         case .month: "Monat"
         case .year: "Jahr"
+        case .list: "Liste"
         }
     }
 
-    /// Ziffer des Tastenkürzels (⌘1 = Tag … ⌘4 = Jahr).
+    /// Ziffer des Tastenkürzels (⌘1 = Tag … ⌘4 = Jahr, ⌘5 = Liste).
     public var shortcutDigit: Character {
         switch self {
         case .day: "1"
         case .week: "2"
         case .month: "3"
         case .year: "4"
+        case .list: "5"
         }
     }
 
     /// Ausgewählter Tag nach `steps` Schritten vor (positiv) oder zurück:
     /// ein Tag, eine Woche (gleicher Wochentag), ein Monat bzw. ein Jahr
-    /// (jeweils der Erste).
+    /// (jeweils der Erste). Die Liste springt eine Woche weiter.
     public func stepped(_ day: LocalDate, by steps: Int) -> LocalDate {
         switch self {
         case .day: day.adding(days: steps)
-        case .week: day.adding(days: 7 * steps)
+        case .week, .list: day.adding(days: 7 * steps)
         case .month: LocalDate(year: day.year, month: day.month, day: 1).adding(months: steps)
         case .year: LocalDate(year: day.year + steps, month: day.month, day: 1)
         }
     }
 
     /// Tage, die die Ansicht um `day` zeigt. Das Jahr zeigt keine Termine,
-    /// dort gibt es nichts zu markieren (`nil`).
+    /// dort gibt es nichts zu markieren (`nil`); die Liste hat keinen festen
+    /// Bereich, sie scrollt endlos (ebenfalls `nil`).
     public func visibleDays(around day: LocalDate) -> DaySpan? {
         switch self {
         case .day:
@@ -50,7 +53,7 @@ public enum CalendarViewMode: String, CaseIterable, Identifiable, Hashable, Send
             let weeks = MonthGrid.weeks(year: day.year, month: day.month, fixedRows: true)
             guard let first = weeks.first?.first else { return nil }
             return DaySpan(start: first, count: weeks.count * 7)
-        case .year:
+        case .year, .list:
             return nil
         }
     }
@@ -59,7 +62,7 @@ public enum CalendarViewMode: String, CaseIterable, Identifiable, Hashable, Send
     public func stepTitle(forward: Bool) -> String {
         switch self {
         case .day: forward ? "Nächster Tag" : "Vorheriger Tag"
-        case .week: forward ? "Nächste Woche" : "Vorherige Woche"
+        case .week, .list: forward ? "Nächste Woche" : "Vorherige Woche"
         case .month: forward ? "Nächster Monat" : "Vorheriger Monat"
         case .year: forward ? "Nächstes Jahr" : "Vorheriges Jahr"
         }

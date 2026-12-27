@@ -1,20 +1,22 @@
 import LichtungKit
 import SwiftUI
 
-/// Tab „Kalender“ (Spec 2026-12-24 §6.2): Tag, 3 Tage oder Monat mit Tagesliste.
+/// Tab „Kalender“ (Spec 2026-12-24 §6.2): Tag, 3 Tage, Monat mit Tagesliste
+/// oder die endlose Liste ab heute.
 struct PhoneCalendarView: View {
     @Environment(AppModel.self) private var model
 
     enum Mode: String, CaseIterable, Identifiable {
-        case day, threeDays, month
+        case day, threeDays, month, list
         var id: String { rawValue }
 
-        /// Frühere Werte: „Woche“ wird „3 Tage“, „Liste“ wird „Monat“.
+        /// Frühere Werte: „Woche“ wird „3 Tage“.
         init?(rawValue: String) {
             switch rawValue {
             case "day": self = .day
             case "threeDays", "week": self = .threeDays
-            case "month", "list": self = .month
+            case "month": self = .month
+            case "list": self = .list
             default: return nil
             }
         }
@@ -24,6 +26,7 @@ struct PhoneCalendarView: View {
             case .day: "Tag"
             case .threeDays: "3 Tage"
             case .month: "Monat"
+            case .list: "Liste"
             }
         }
     }
@@ -71,6 +74,8 @@ struct PhoneCalendarView: View {
                 .pageMotion(.day(model.selectedDay, scope: 1)) { model.page(days: $0 * 3) }
         case .month:
             PhoneMonthView { withAnimation(.snappy) { mode = .day } }
+        case .list:
+            AgendaView()
         }
     }
 
@@ -82,6 +87,8 @@ struct PhoneCalendarView: View {
             let offset = model.selectedDay.days(until: today)
             return offset >= 0 && offset < 3
         case .month: return model.selectedDay.year == today.year && model.selectedDay.month == today.month
+        // Der ausgewählte Tag folgt dem obersten Tag der Liste.
+        case .list: return model.selectedDay == today
         }
     }
 }
